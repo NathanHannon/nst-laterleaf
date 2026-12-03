@@ -41,6 +41,8 @@ import { GenAiService } from '../genai/gen-ai.service';
 import { JobQueueService } from '../jobs/job-queue.service';
 import { RateLimitService } from '../common/rate-limit/rate-limit.service';
 import { GLOBAL_RATE_LIMIT_KEY, GLOBAL_RATE_LIMITS } from '../common/rate-limit/global-rate-limits';
+import { TurnstileAction } from '../common/turnstile/turnstile.decorator';
+import { TurnstileGuard } from '../common/turnstile/turnstile.guard';
 import { UrlNormalizer } from '../common/url-normalizer';
 import { GEMINI_MODELS, OPENAI_MODELS } from '../genai/constants/ai-models';
 import type { GenerationProviderName } from '../genai/providers/generation-provider.interface';
@@ -680,6 +682,8 @@ export class ArticlesController {
      * to the current user's library. Mirrors `ArticleController.import`.
      */
     @Post('import')
+    @UseGuards(TurnstileGuard)
+    @TurnstileAction('article-import')
     async import(
         @CurrentUser() currentUser: ClerkUserProfile,
         @Body() body: { url: string },
@@ -1127,6 +1131,8 @@ export class ArticlesController {
     }
 
     @Post('paste')
+    @UseGuards(TurnstileGuard)
+    @TurnstileAction('article-import')
     async savePastedText(
         @CurrentUser() currentUser: ClerkUserProfile,
         @Body() body: { content?: string; title?: string },

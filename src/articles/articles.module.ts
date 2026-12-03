@@ -20,6 +20,7 @@ import { StorageModule } from '../storage/storage.module';
 import { GenaiModule } from '../genai/genai.module';
 import { JobQueueModule } from '../jobs/job-queue.module';
 import { RateLimitModule } from '../common/rate-limit/rate-limit.module';
+import { TurnstileModule } from '../common/turnstile/turnstile.module';
 
 @Module({
     imports: [
@@ -31,6 +32,7 @@ import { RateLimitModule } from '../common/rate-limit/rate-limit.module';
         GenaiModule,
         JobQueueModule,
         RateLimitModule,
+        TurnstileModule,
     ],
     providers: [ArticlesService, UserArticlesService, ArticleChunksService],
     controllers: [ArticlesController, UserMeArticlesController, ChatController, ArticleTranslationController, ResearchController, AnnotationController, LibrarySearchController],
