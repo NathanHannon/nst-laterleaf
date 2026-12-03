@@ -1,14 +1,21 @@
-import { Injectable } from '@nestjs/common';
-import AWS from 'aws-sdk';
+import { Injectable, Logger } from '@nestjs/common';
+import {
+    S3Client,
+    PutObjectCommand,
+    GetObjectCommand,
+    ListObjectsV2Command,
+    DeleteObjectCommand,
+} from '@aws-sdk/client-s3';
 import crypto from 'crypto';
+import type { Readable } from 'stream';
 
 /**
- * audio upload/retrieval. Injectable() (request-scoped equivalent of LB's TRANSIENT
- * not needed here since it's stateless besides the S3 client, so DEFAULT scope is fine).
+ * Cloudflare R2 audio upload/retrieval service backed by AWS SDK v3.
  */
 @Injectable()
 export class StorageService {
-    private s3: AWS.S3;
+    private readonly logger = new Logger(StorageService.name);
+    private s3: S3Client;
     private publicUrl: string;
 
     constructor() {
@@ -22,12 +29,14 @@ export class StorageService {
             throw new Error('Cloudflare R2 environment variables are not configured.');
         }
 
-        this.s3 = new AWS.S3({
+        this.s3 = new S3Client({
+            region: 'auto',
             endpoint: `https://${process.env.CF_ACCOUNT_ID}.r2.cloudflarestorage.com`,
-            accessKeyId: process.env.CF_R2_ACCESS_KEY_ID,
-            secretAccessKey: process.env.CF_R2_SECRET_ACCESS_KEY,
-            signatureVersion: 'v4',
-            s3ForcePathStyle: false,
+            credentials: {
+                accessKeyId: process.env.CF_R2_ACCESS_KEY_ID,
+                secretAccessKey: process.env.CF_R2_SECRET_ACCESS_KEY,
+            },
+            forcePathStyle: false,
         });
 
         this.publicUrl = process.env.CF_PUBLIC_URL;
@@ -74,21 +83,21 @@ export class StorageService {
         console.log(`   📦 Size: ${this.formatBytes(audioBuffer.length)}`);
 
         try {
-            await this.s3
-                .upload({
+            await this.s3.send(
+                new PutObjectCommand({
                     Bucket: process.env.CF_R2_BUCKET_NAME!,
                     Key: key,
                     Body: audioBuffer,
                     ContentType: mimeType,
                     ACL: 'public-read',
-                })
-                .promise();
+                }),
+            );
 
             const fileUrl = `${this.publicUrl}/${key}`;
-            console.log(`✅ Audio uploaded. Public URL: ${fileUrl}`);
+            this.logger.log(`Uploaded ${type} audio (${this.formatBytes(audioBuffer.length)}): ${key}`);
             return fileUrl;
         } catch (error) {
-            console.error('❌ Failed to upload audio to R2:', error);
+            this.logger.error('Failed to upload audio to R2', error as Error);
             throw new Error('Audio upload failed');
         }
     }
@@ -104,14 +113,19 @@ export class StorageService {
         }
         key = key.replace(/^\/+/, '');
 
-        console.log(`📥 Streaming audio from R2. Key: ${key}`);
+        this.logger.log(`Streaming audio from R2: ${key}`);
 
-        const params = {
-            Bucket: process.env.CF_R2_BUCKET_NAME!,
-            Key: key,
-        };
+        const response = await this.s3.send(
+            new GetObjectCommand({
+                Bucket: process.env.CF_R2_BUCKET_NAME!,
+                Key: key,
+            }),
+        );
 
-        return this.s3.getObject(params).createReadStream();
+        if (!response.Body) {
+            throw new Error(`Empty body returned from R2 for key: ${key}`);
+        }
+        return response.Body as Readable;
     }
 
     /**
@@ -154,41 +168,41 @@ export class StorageService {
 
             const legacyPrefix = `podcasts/${userId}/${articleId}-`;
 
-            const objects = await this.s3
-                .listObjectsV2({
+            const objects = await this.s3.send(
+                new ListObjectsV2Command({
                     Bucket: process.env.CF_R2_BUCKET_NAME!,
                     Prefix: prefix,
                     MaxKeys: 1,
-                })
-                .promise();
+                }),
+            );
 
             if (objects.Contents && objects.Contents.length > 0) {
                 const key = objects.Contents[0].Key!;
                 const fileUrl = `${this.publicUrl}/${key}`;
-                console.log(`✅ Found existing ${type} audio in R2. Public URL: ${fileUrl}`);
+                this.logger.log(`Found existing ${type} audio in R2: ${key}`);
                 return fileUrl;
             }
 
             if (type === 'podcast') {
-                const legacyObjects = await this.s3
-                    .listObjectsV2({
+                const legacyObjects = await this.s3.send(
+                    new ListObjectsV2Command({
                         Bucket: process.env.CF_R2_BUCKET_NAME!,
                         Prefix: legacyPrefix,
                         MaxKeys: 1,
-                    })
-                    .promise();
+                    }),
+                );
 
                 if (legacyObjects.Contents && legacyObjects.Contents.length > 0) {
                     const key = legacyObjects.Contents[0].Key!;
                     const fileUrl = `${this.publicUrl}/${key}`;
-                    console.log(`✅ Found existing legacy podcast audio in R2. Public URL: ${fileUrl}`);
+                    this.logger.log(`Found existing legacy podcast audio in R2: ${key}`);
                     return fileUrl;
                 }
             }
 
             return null;
         } catch (error) {
-            console.error(`❌ Failed to check existing ${type} audio in R2:`, error);
+            this.logger.error(`Failed to check existing ${type} audio in R2`, error as Error);
             return null;
         }
     }
@@ -210,20 +224,16 @@ export class StorageService {
             const url = new URL(audioUrl);
             const key = url.pathname.substring(1);
 
-            console.log(`🗑️ Deleting from R2. Original URL: ${audioUrl}`);
-            console.log(`🗑️ Extracted key: ${key}`);
-            console.log(`🗑️ Bucket: ${process.env.CF_R2_BUCKET_NAME}`);
-
-            await this.s3
-                .deleteObject({
+            await this.s3.send(
+                new DeleteObjectCommand({
                     Bucket: process.env.CF_R2_BUCKET_NAME!,
                     Key: key,
-                })
-                .promise();
+                }),
+            );
 
-            console.log(`✅ Successfully deleted R2 object: ${key}`);
+            this.logger.log(`Deleted R2 object: ${key}`);
         } catch (error) {
-            console.error('❌ Failed to delete audio from R2:', error);
+            this.logger.error('Failed to delete audio from R2', error as Error);
             throw new Error('Audio deletion failed');
         }
     }

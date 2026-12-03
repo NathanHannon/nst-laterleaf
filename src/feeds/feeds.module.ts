@@ -18,9 +18,12 @@ import { CuratedFeedController } from './curated-feed.controller';
 import { CuratedFeedCuratedArticleController } from './curated-feed-curated-article.controller';
 import { CuratedArticleController } from './curated-article.controller';
 import { UserFeedController } from './user-feed.controller';
+import { PodcastFeedController } from './podcast-feed.controller';
 import { UsersModule } from '../users/users.module';
 import { ArticlesModule } from '../articles/articles.module';
 import { ContentExtractionModule } from '../content-extraction/content-extraction.module';
+import { UserArticle } from '../articles/entities/user-article.entity';
+import { Article } from '../articles/entities/article.entity';
 
 /**
  * Ports the "Feeds/Discover pipeline" domain from lb-laterleaf:
@@ -33,7 +36,7 @@ import { ContentExtractionModule } from '../content-extraction/content-extractio
  */
 @Module({
     imports: [
-        TypeOrmModule.forFeature([Feed, FeedArticle, UserFeed, CuratedFeed, CuratedArticle]),
+        TypeOrmModule.forFeature([Feed, FeedArticle, UserFeed, CuratedFeed, CuratedArticle, UserArticle, Article]),
         UsersModule,
         ArticlesModule,
         ContentExtractionModule,
@@ -54,6 +57,7 @@ import { ContentExtractionModule } from '../content-extraction/content-extractio
         CuratedFeedCuratedArticleController,
         CuratedArticleController,
         UserFeedController,
+        PodcastFeedController,
     ],
 })
 export class FeedsModule { }

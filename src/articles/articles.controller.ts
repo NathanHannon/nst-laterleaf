@@ -686,7 +686,13 @@ export class ArticlesController {
     @TurnstileAction('article-import')
     async import(
         @CurrentUser() currentUser: ClerkUserProfile,
-        @Body() body: { url: string },
+        @Body() body: {
+            url: string;
+            fallbackTitle?: string;
+            fallbackDescription?: string;
+            fallbackContentHtml?: string;
+            fallbackImageUrl?: string;
+        },
     ): Promise<{
         success: boolean;
         article?: Article;
@@ -838,6 +844,34 @@ export class ArticlesController {
                             "You've already saved this URL to your library. We're having trouble extracting its content, but you can still access it via the original link.",
                         extractionMethod: 'failed',
                         processingTimeMs,
+                    };
+                }
+
+                // Fall back to RSS feed content if provided (e.g. when saving from Discover or Feeds and site requires JS)
+                const rawFallbackHtml = body.fallbackContentHtml?.trim();
+                const rawFallbackDesc = body.fallbackDescription?.trim();
+                const fallbackPlain = (rawFallbackHtml ? rawFallbackHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() : '') || rawFallbackDesc || '';
+                if (fallbackPlain.length >= 80 && body.fallbackTitle) {
+                    const fallbackArticle = await this.articlesService.create({
+                        url,
+                        title: body.fallbackTitle,
+                        excerpt: rawFallbackDesc || fallbackPlain.slice(0, 240),
+                        content: fallbackPlain,
+                        contentHtml: rawFallbackHtml || `<p>${fallbackPlain}</p>`,
+                        imageUrl: body.fallbackImageUrl,
+                    });
+                    await this.userArticlesService.create({
+                        userId,
+                        articleId: fallbackArticle.id,
+                        originalUrl: rawUrl,
+                        hasContent: true,
+                    });
+                    return {
+                        success: true,
+                        article: fallbackArticle,
+                        extractionMethod: 'pre-fetched',
+                        processingTimeMs,
+                        message: 'Saved using RSS preview content (the publisher blocked direct extraction).',
                     };
                 }
 

@@ -368,7 +368,8 @@ describe('LLM burst rate limits (no bill)', () => {
             const { controller } = makeArticlesController({ rateLimit: { checkRateLimit } as any });
             const result = await controller.import(clerkUser, { url: 'https://example.com/new2' });
             expect(result.success).toBe(true);
-            expect(checkRateLimit).toHaveBeenCalledTimes(3);
+            // 3 per-user windows (min/hr/day) + 1 global import window
+            expect(checkRateLimit).toHaveBeenCalledTimes(4);
         });
 
         it('from-extension enforces same import limits', async () => {
