@@ -45,6 +45,7 @@
     "passport-jwt": "^4.0.1",
     "pg": "^8.22.0",
     "pg-boss": "^12.26.3",
+    "postal-mime": "^4.2.1",
     "reflect-metadata": "^0.2.2",
     "robots-parser": "^3.0.1",
     "rss-parser": "^3.13.0",

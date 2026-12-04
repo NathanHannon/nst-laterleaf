@@ -22,6 +22,8 @@ import { PodcastFeedController } from './podcast-feed.controller';
 import { UsersModule } from '../users/users.module';
 import { ArticlesModule } from '../articles/articles.module';
 import { ContentExtractionModule } from '../content-extraction/content-extraction.module';
+import { GenaiModule } from '../genai/genai.module';
+import { StorageModule } from '../storage/storage.module';
 import { UserArticle } from '../articles/entities/user-article.entity';
 import { Article } from '../articles/entities/article.entity';
 
@@ -40,6 +42,8 @@ import { Article } from '../articles/entities/article.entity';
         UsersModule,
         ArticlesModule,
         ContentExtractionModule,
+        GenaiModule,
+        StorageModule,
     ],
     providers: [
         FeedsService,
