@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, ForbiddenException, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Optional, Param, Post, Put, UseGuards } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
@@ -8,6 +8,7 @@ import { BlockedDomainsService } from '../content-moderation/blocked-domains.ser
 import type { BlockedDomain } from '../content-moderation/entities/blocked-domain.entity';
 import { JobQueueService } from '../jobs/job-queue.service';
 import { UsersService } from '../users/users.service';
+import { FEATURE_FLAG_KEYS, FeatureFlagsService } from '../common/feature-flags/feature-flags.service';
 import { CreateBlockedDomainDto } from './dto/create-blocked-domain.dto';
 
 @UseGuards(ClerkAuthGuard)
@@ -19,6 +20,7 @@ export class AdminController {
         private readonly articlesService: ArticlesService,
         private readonly blockedDomainsService: BlockedDomainsService,
         private readonly jobQueueService: JobQueueService,
+        @Optional() private readonly featureFlagsService?: FeatureFlagsService,
     ) { }
 
     private isAdmin(currentUser: ClerkUserProfile): boolean {
@@ -49,6 +51,38 @@ export class AdminController {
             clerkId: currentUser.clerkId,
             metadata: currentUser.publicMetadata,
         };
+    }
+
+    @Get('feature-flags')
+    async getFeatureFlags(@CurrentUser() currentUser: ClerkUserProfile) {
+        this.requireAdmin(currentUser);
+        if (!this.featureFlagsService) return [];
+        return this.featureFlagsService.listAll();
+    }
+
+    @Put('feature-flags/:key')
+    async updateFeatureFlag(
+        @CurrentUser() currentUser: ClerkUserProfile,
+        @Param('key') key: string,
+        @Body() body: { value?: string },
+    ) {
+        if (!this.canSelectAiProvider(currentUser)) {
+            throw new ForbiddenException('Admin access required to update feature flags.');
+        }
+        if (!this.featureFlagsService) {
+            throw new BadRequestException('Feature flags service unavailable.');
+        }
+        const value = body?.value?.trim().toLowerCase();
+        if (!value) {
+            throw new BadRequestException('Flag value is required.');
+        }
+        if (key === FEATURE_FLAG_KEYS.GENERATION_PROVIDER && value !== 'gemini' && value !== 'openai') {
+            throw new BadRequestException('generation_provider must be "gemini" or "openai".');
+        }
+        if (key === FEATURE_FLAG_KEYS.NEWSLETTER_INBOX && value !== 'true' && value !== 'false') {
+            throw new BadRequestException('newsletter_inbox must be "true" or "false".');
+        }
+        return this.featureFlagsService.setFlag(key, value);
     }
 
     @Get('blocked-domains')

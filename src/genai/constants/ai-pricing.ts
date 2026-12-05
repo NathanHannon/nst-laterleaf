@@ -11,6 +11,10 @@ export interface TextGenerationCost {
 }
 
 const TOKEN_PRICING: Record<string, TokenPricing> = {
+    'gemini-4-carbon': { inputPerMillion: 4.0, cachedInputPerMillion: 0.2, outputPerMillion: 20.0 },
+    'gemini-4-neon': { inputPerMillion: 3.0, cachedInputPerMillion: 0.15, outputPerMillion: 15.0 },
+    'gemini-4-hydrogen': { inputPerMillion: 1.5, cachedInputPerMillion: 0.075, outputPerMillion: 7.5 },
+    'gemini-3.5-flash-lite': { inputPerMillion: 0.3, cachedInputPerMillion: 0.03, outputPerMillion: 2.5 },
     'gemini-3-flash-preview': { inputPerMillion: 0.5, cachedInputPerMillion: 0.05, outputPerMillion: 3 },
     'gemini-3.1-flash-lite': { inputPerMillion: 0.25, cachedInputPerMillion: 0.025, outputPerMillion: 1.5 },
     'gpt-5.6-luna': { inputPerMillion: 0.2, cachedInputPerMillion: 0.1, outputPerMillion: 1.2 },

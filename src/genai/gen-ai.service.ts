@@ -278,7 +278,7 @@ export class GenAiService {
      * Returns the appropriate Gemini model name based on the user's subscription status.
      *
      * @param isProUser - Indicates whether the user is a Pro (paid) user. Defaults to `false`.
-     * @returns The model name string: "gemini-3-flash-preview" for Pro users, "gemini-3.1-flash-lite" for free users.
+     * @returns The model name string: "gemini-4-hydrogen" for Pro users, "gemini-3.5-flash-lite" for free users.
      */
     private getModel(isProUser: boolean = false): string {
         // Use Flash-Lite for free users (much cheaper), Gemini 3 Flash for paid users

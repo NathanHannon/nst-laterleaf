@@ -1,7 +1,8 @@
 import { createHash } from 'crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { GEMINI_MODELS } from './constants/ai-models';
 import { GeminiGenerationAdapter } from './providers/gemini-generation.adapter';
+import { FeatureFlagsService } from '../common/feature-flags/feature-flags.service';
 import type {
     ChatGenerationRequest,
     ChatGenerationResult,
@@ -30,13 +31,22 @@ export class GenerationService {
     constructor(
         private readonly gemini: GeminiGenerationAdapter,
         private readonly openAiCompatible: OpenAiCompatibleGenerationAdapter,
+        @Optional() private readonly featureFlagsService?: FeatureFlagsService,
     ) { }
 
-    private get provider(): GenerationProvider {
+    private get envProvider(): GenerationProvider {
         const provider = (process.env.GENERATION_PROVIDER || 'gemini').toLowerCase();
         if (provider === 'gemini') return this.gemini;
         if (provider === 'openai' || provider === 'openai-compatible') return this.openAiCompatible;
         throw new Error(`Unsupported generation provider: ${provider}`);
+    }
+
+    private async resolveDefaultProvider(): Promise<GenerationProvider> {
+        if (!this.featureFlagsService) {
+            return this.envProvider;
+        }
+        const providerName = await this.featureFlagsService.getGenerationProvider();
+        return this.getProvider(providerName);
     }
 
     private getProvider(provider: GenerationProviderName): GenerationProvider {
@@ -105,7 +115,10 @@ export class GenerationService {
     }
 
     generateText(request: TextGenerationRequest): Promise<TextGenerationResult> {
-        return this.generateWith(this.provider, request);
+        if (!this.featureFlagsService) {
+            return this.generateWith(this.envProvider, request);
+        }
+        return this.resolveDefaultProvider().then((provider) => this.generateWith(provider, request));
     }
 
     generateTextWithProvider(
@@ -138,7 +151,8 @@ export class GenerationService {
 
     async generateChatReply(request: ChatGenerationRequest): Promise<ChatGenerationResult> {
         try {
-            return await this.provider.generateChatReply(request);
+            const provider = await this.resolveDefaultProvider();
+            return await provider.generateChatReply(request);
         } catch (error) {
             throw normalizeAiProviderError(error);
         }
