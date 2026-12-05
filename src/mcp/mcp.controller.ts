@@ -43,6 +43,50 @@ export class McpController {
         return `${proto}://${host}/api/v1/mcp`;
     }
 
+    @Get('skill.md')
+    getSkillMarkdown(@Req() req: Request, @Res() res: Response): void {
+        const endpointUrl = this.buildEndpointUrl(req);
+        const markdown = [
+            '---',
+            'name: laterleaf',
+            'description: Search, read, highlight, and save articles, PDFs, notes, and collections in the user\'s LaterLeaf library via MCP.',
+            '---',
+            '',
+            '# LaterLeaf MCP Skill',
+            '',
+            'Use the `laterleaf` MCP server to work with the user\'s personal LaterLeaf reading library (web articles, uploaded PDFs, saved notes, highlights, and collections).',
+            '',
+            '## Connection',
+            '',
+            `- **Transport:** Streamable HTTP (remote MCP)`,
+            `- **Endpoint:** \`${endpointUrl}\``,
+            '- **Auth:** `Authorization: Bearer ll_mcp_<userId>.<secret>` (generated in LaterLeaf → Settings → Connect to AI)',
+            '',
+            '## Available Tools',
+            '',
+            '| Tool | Purpose |',
+            '| :--- | :--- |',
+            '| `search_library` | Semantic pgvector search across web articles, PDFs, and notes (use this first when looking for a topic). |',
+            '| `list_library` | Browse saved items with filters (`status`, `bookmarkedOnly`, `sourceType`, `maxReadingMinutes`, `limit`). |',
+            '| `get_article` | Fetch full metadata, AI summary, highlights, and clean text (up to 25,000 chars) by item ID. |',
+            '| `list_highlights` | Retrieve the user\'s saved highlights and margin notes, optionally filtered by keyword. |',
+            '| `list_collections` | List collections or pass `collectionId` to inspect the articles inside a collection. |',
+            '| `save_note` | Save a structured text or Markdown note (up to 64 KB) directly to LaterLeaf with automatic semantic indexing. |',
+            '',
+            '## Best Practices',
+            '',
+            '1. **Search before fetching full text:** Call `search_library` or `list_library` first to find relevant IDs, then call `get_article` only on the top matches.',
+            '2. **Prefer highlights when synthesizing:** Call `list_highlights` when the user asks what *they* noted or quoted on a topic.',
+            '3. **Always cite sources:** Include the article/document title and original URL (when present) when answering from the user\'s library.',
+            '4. **Respect privacy:** Never log, echo, or commit the user\'s `ll_mcp_...` Bearer token.',
+            '',
+        ].join('\n');
+
+        res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.status(200).send(markdown);
+    }
+
     @Get('status')
     @UseGuards(ClerkAuthGuard)
     async getStatus(
