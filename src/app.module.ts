@@ -22,6 +22,7 @@ import { ImportModule } from './import/import.module';
 import { StatsModule } from './stats/stats.module';
 import { FeedsModule } from './feeds/feeds.module';
 import { AdminModule } from './admin/admin.module';
+import { McpModule } from './mcp/mcp.module';
 
 @Module({
   imports: [
@@ -48,6 +49,7 @@ import { AdminModule } from './admin/admin.module';
     StatsModule,
     FeedsModule,
     AdminModule,
+    McpModule,
   ],
   controllers: [AppController],
   providers: [AppService],

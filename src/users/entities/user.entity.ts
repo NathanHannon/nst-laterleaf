@@ -64,4 +64,7 @@ export class User {
 
     @Column({ name: 'preferred_theme', default: 'default' })
     preferredTheme?: string;
+
+    @Column({ name: 'mcp_token_hash', type: 'text', nullable: true, select: false })
+    mcpTokenHash?: string | null;
 }

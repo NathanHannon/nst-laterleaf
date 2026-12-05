@@ -23,6 +23,7 @@
     "@aws-sdk/client-s3": "^3.1184.0",
     "@google-cloud/text-to-speech": "^6.4.0",
     "@google/genai": "^2.13.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@mozilla/readability": "^0.6.0",
     "@nestjs/common": "^11.0.1",
     "@nestjs/config": "^4.0.4",
@@ -52,7 +53,8 @@
     "rxjs": "^7.8.1",
     "svix": "^1.99.1",
     "typeorm": "^1.1.0",
-    "unpdf": "^2.2.3"
+    "unpdf": "^2.2.3",
+    "zod": "^3.25.76"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",

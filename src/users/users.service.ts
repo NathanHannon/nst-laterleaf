@@ -86,4 +86,16 @@ export class UsersService {
     async deleteById(id: string): Promise<void> {
         await this.usersRepository.delete({ id });
     }
+
+    findByIdWithMcpTokenHash(id: string): Promise<User | null> {
+        return this.usersRepository
+            .createQueryBuilder('user')
+            .addSelect('user.mcpTokenHash')
+            .where('user.id = :id', { id })
+            .getOne();
+    }
+
+    async setMcpTokenHash(id: string, hash: string | null): Promise<void> {
+        await this.usersRepository.update({ id }, { mcpTokenHash: hash });
+    }
 }
