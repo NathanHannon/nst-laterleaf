@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'crypto';
-import { BadRequestException, Controller, Get, HttpCode, HttpStatus, Logger, Post, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, Get, HttpCode, HttpStatus, Logger, Post, Req, ServiceUnavailableException, UnauthorizedException, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -32,12 +32,12 @@ export class RevenuecatWebhookController {
         this.expectedAuthHeader = process.env.REVENUECAT_WEBHOOK_AUTH_HEADER ?? '';
         this.rcApiSecret = process.env.REVENUECAT_SECRET_API_KEY ?? '';
         if (!this.expectedAuthHeader || !this.rcApiSecret) {
-            throw new Error('RevenueCat secrets are not set in environment variables.');
+            this.logger.warn('RevenueCat secrets are not set; RevenueCat webhook and portal endpoints are disabled.');
         }
     }
 
     private isValidAuthHeader(received: string | undefined): boolean {
-        if (!received) return false;
+        if (!this.expectedAuthHeader || !received) return false;
         const a = Buffer.from(received);
         const b = Buffer.from(this.expectedAuthHeader);
         return a.length === b.length && timingSafeEqual(a, b);
@@ -124,6 +124,9 @@ export class RevenuecatWebhookController {
     @UseGuards(ClerkAuthGuard)
     @Get('portal')
     async createPortalSession(@CurrentUser() user: ClerkUserProfile): Promise<{ url: string }> {
+        if (!this.rcApiSecret) {
+            throw new ServiceUnavailableException('RevenueCat portal is not configured.');
+        }
         const clerkId = user.clerkId;
 
         // NOTE: The management URL API does not have a separate sandbox endpoint.
