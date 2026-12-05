@@ -1,4 +1,5 @@
 import {
+    BadRequestException,
     Body,
     Controller,
     Delete,
@@ -17,6 +18,8 @@ import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.int
 import { UsersService } from '../users/users.service';
 import { UserArticlesService } from './user-articles.service';
 import { ArticlesService } from './articles.service';
+import { GenerationService } from '../genai/generation.service';
+import { RateLimitService } from '../common/rate-limit/rate-limit.service';
 import type { Highlight } from './entities/user-article.entity';
 
 export interface ResurfacedHighlight {
@@ -36,6 +39,8 @@ export class AnnotationController {
         private readonly usersService: UsersService,
         private readonly userArticlesService: UserArticlesService,
         private readonly articlesService: ArticlesService,
+        private readonly generationService: GenerationService,
+        private readonly rateLimitService: RateLimitService,
     ) { }
 
     @Get('highlights/resurface')
@@ -164,10 +169,57 @@ export class AnnotationController {
         return { success: true };
     }
 
+    @Post(':id/explain')
+    async explainSelection(
+        @Param('id') id: string,
+        @Body() body: { text?: string },
+        @CurrentUser() currentUser: ClerkUserProfile,
+    ): Promise<{ explanation: string }> {
+        const selection = body?.text?.trim();
+        if (!selection || selection.length < 2) {
+            throw new BadRequestException('Select a word, phrase, or paragraph to explain.');
+        }
+        if (selection.length > 1500) {
+            throw new BadRequestException('Please select 1,500 characters or fewer to explain.');
+        }
+
+        const ua = await this.getUserArticle(currentUser, id);
+        await this.rateLimitService.enforce(ua.userId, 'explain-selection', [
+            { limit: 15, windowSeconds: 60, label: '15 per minute' },
+            { limit: 100, windowSeconds: 3600, label: '100 per hour' },
+        ]);
+
+        let title = ua.pastedTitle || 'Saved Document';
+        let contextExcerpt = (ua.pastedContent || '').slice(0, 1200);
+        if (ua.articleId) {
+            const article = await this.articlesService.findById(ua.articleId);
+            if (article) {
+                title = article.title || title;
+                contextExcerpt = (article.excerpt || article.content || '').slice(0, 1200);
+            }
+        }
+
+        const result = await this.generationService.generateText({
+            model: 'free',
+            systemInstruction:
+                'You are a concise inline reading assistant inside LaterLeaf. Explain the selected passage, term, or concept in 2–3 clear, plain-English sentences using the article context. No preamble, no markdown headings, just the direct explanation.',
+            prompt: `Article: "${title}"\nContext: ${contextExcerpt}\n\nSelected text to explain:\n"${selection}"`,
+        });
+
+        return { explanation: result.text.trim() };
+    }
+
     private async getUserArticle(currentUser: ClerkUserProfile, articleId: string) {
         const user = await this.usersService.findByClerkId(currentUser.clerkId);
         if (!user?.id) {
             throw new UnauthorizedException('User not found.');
+        }
+        if (articleId.startsWith('pasted-')) {
+            const ua = await this.userArticlesService.findById(articleId.slice('pasted-'.length));
+            if (!ua || ua.userId !== user.id) {
+                throw new NotFoundException('Article not found');
+            }
+            return ua;
         }
         const ua = await this.userArticlesService.findByUserAndArticle(user.id, articleId);
         if (!ua) throw new NotFoundException('Article not found');

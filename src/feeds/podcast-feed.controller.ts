@@ -65,7 +65,7 @@ export class PodcastFeedController {
         const configured = process.env.PUBLIC_API_URL?.replace(/\/+$/, '');
         if (configured) return configured;
         const proto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim() || req.protocol || 'https';
-        const host = req.get('host') || 'localhost:3000';
+        const host = (req.headers['x-forwarded-host'] as string)?.split(',')[0]?.trim() || req.get('host') || 'localhost:3000';
         return `${proto}://${host}`;
     }
 
@@ -275,7 +275,7 @@ export class PodcastFeedController {
             });
 
         const baseUrl = this.resolveBaseUrl(req);
-        const siteUrl = process.env.FRONTEND_URL || 'https://laterleaf.com';
+        const siteUrl = (process.env.FRONTEND_URL || 'https://laterleaf.com').replace(/\/+$/, '');
 
         return buildPodcastRssXml({
             feedUrl: `${baseUrl}/api/v1/podcasts/${cleanToken}.xml`,
