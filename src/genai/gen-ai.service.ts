@@ -159,7 +159,36 @@ export class GenAiService {
     /**
      * Returns an instance of the Google Cloud Text-to-Speech client using the service account key.
      */
+    private hasGoogleCloudTtsCredentials(): boolean {
+        return Boolean(
+            process.env.GOOGLE_TTS_CREDENTIALS_BASE64 ||
+            process.env.GOOGLE_TTS_CREDENTIALS_JSON ||
+            process.env.GOOGLE_CLOUD_TTS_KEY_FILE,
+        );
+    }
+
     private getGoogleCloudTtsClient(): TextToSpeechClient {
+        const rawBase64 = process.env.GOOGLE_TTS_CREDENTIALS_BASE64?.trim();
+        const rawJson = process.env.GOOGLE_TTS_CREDENTIALS_JSON?.trim();
+
+        if (rawBase64 || rawJson) {
+            const decoded = rawBase64
+                ? Buffer.from(rawBase64, 'base64').toString('utf8')
+                : rawJson!;
+            const parsed = JSON.parse(decoded) as {
+                client_email?: string;
+                private_key?: string;
+                project_id?: string;
+            };
+            return new TextToSpeechClient({
+                projectId: parsed.project_id,
+                credentials: {
+                    client_email: parsed.client_email,
+                    private_key: parsed.private_key,
+                },
+            });
+        }
+
         const keyFile = process.env.GOOGLE_CLOUD_TTS_KEY_FILE || './keys/google-cloud-tts-key.json';
         const absoluteKeyPath = path.resolve(process.cwd(), keyFile);
 
@@ -931,9 +960,9 @@ REMEMBER: Stay under ${estimatedWords} words total.`;
         // Available for ALL users. No Gemini fallback.
         // Cost: $4.00/1M characters (Cheapest option)
 
-        // Ensure we have the key file configured
-        if (!process.env.GOOGLE_CLOUD_TTS_KEY_FILE) {
-            throw new Error('Google Cloud TTS key is not configured. Cannot generate speech.');
+        // Ensure we have TTS credentials configured (Base64/JSON env or local key file)
+        if (!this.hasGoogleCloudTtsCredentials()) {
+            throw new Error('Google Cloud TTS credentials are not configured. Cannot generate speech.');
         }
 
         try {
