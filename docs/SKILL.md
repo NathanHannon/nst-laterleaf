@@ -36,6 +36,9 @@ Use the `laterleaf` MCP server to interact with the user's personal LaterLeaf re
 | `list_highlights` | Retrieve the user's saved highlights and margin notes, optionally filtered by keyword. |
 | `list_collections` | List all collections, or pass `collectionId` to inspect the articles inside a specific collection. |
 | `save_note` | Save a structured text or Markdown note (up to 64 KB) directly into LaterLeaf with automatic semantic indexing. |
+| `synthesize_collection` | **[Pro]** Synthesize up to 12 articles in a collection into a structured Markdown research brief. |
+| `generate_podcast_overview` | **[Pro]** Generate (or return the cached audio URL for) a multi-speaker AI podcast overview of any saved article or PDF. |
+| `generate_morning_briefing` | **[Pro]** Generate a personal Morning Briefing audio episode from the user's newest unread articles. |
 
 ## Guidelines
 

@@ -5,6 +5,8 @@ import { UsersModule } from '../users/users.module';
 import { ArticlesModule } from '../articles/articles.module';
 import { CollectionsModule } from '../collections/collections.module';
 import { GenaiModule } from '../genai/genai.module';
+import { StorageModule } from '../storage/storage.module';
+import { JobQueueModule } from '../jobs/job-queue.module';
 import { RateLimitModule } from '../common/rate-limit/rate-limit.module';
 
 @Module({
@@ -13,6 +15,8 @@ import { RateLimitModule } from '../common/rate-limit/rate-limit.module';
         ArticlesModule,
         CollectionsModule,
         GenaiModule,
+        StorageModule,
+        JobQueueModule,
         RateLimitModule,
     ],
     controllers: [McpController],

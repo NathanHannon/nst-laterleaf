@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { User } from '../users/entities/user.entity';
@@ -7,6 +8,10 @@ import { UserArticlesService } from '../articles/user-articles.service';
 import { CollectionsService } from '../collections/collections.service';
 import { ArticleCollectionsService } from '../collections/article-collections.service';
 import { GenAiService } from '../genai/gen-ai.service';
+import { GenerationService } from '../genai/generation.service';
+import { StorageService } from '../storage/storage.service';
+import { JobQueueService } from '../jobs/job-queue.service';
+import { RateLimitService } from '../common/rate-limit/rate-limit.service';
 
 const MAX_ARTICLE_CHARS = 25_000;
 const MAX_NOTE_BYTES = 64 * 1024;
@@ -21,7 +26,23 @@ export class McpService {
         private readonly collectionsService: CollectionsService,
         private readonly articleCollectionsService: ArticleCollectionsService,
         private readonly genAiService: GenAiService,
+        private readonly generationService: GenerationService,
+        private readonly storageService: StorageService,
+        private readonly jobQueueService: JobQueueService,
+        private readonly rateLimitService: RateLimitService,
     ) {}
+
+    private proRequiredResponse(featureName: string) {
+        return {
+            isError: true,
+            content: [
+                {
+                    type: 'text' as const,
+                    text: `${featureName} requires LaterLeaf Pro. Upgrade in LaterLeaf Settings to unlock Collection Synthesis Briefs, Audio Overview Podcasts, and Personal Morning Briefings.`,
+                },
+            ],
+        };
+    }
 
     createServerForUser(user: User): McpServer {
         const server = new McpServer({
@@ -481,6 +502,312 @@ export class McpService {
                                     saved: true,
                                     id: `pasted-${saved.id}`,
                                     title: saved.pastedTitle,
+                                },
+                                null,
+                                2,
+                            ),
+                        },
+                    ],
+                };
+            },
+        );
+
+        server.registerTool(
+            'synthesize_collection',
+            {
+                title: 'Synthesize Collection Brief [Pro]',
+                description:
+                    'LaterLeaf Pro: Synthesize up to 12 articles in a collection into a structured Markdown research brief (Shared Themes, Key Takeaways, Contrasting Viewpoints, Next Questions).',
+                inputSchema: {
+                    collectionId: z.string().min(1),
+                },
+            },
+            async ({ collectionId }) => {
+                if (!user.isPro) {
+                    return this.proRequiredResponse('Collection Synthesis');
+                }
+
+                await this.rateLimitService.enforce(user.id, 'mcp-synthesize', [
+                    { limit: 3, windowSeconds: 60, label: '3 per minute' },
+                    { limit: 20, windowSeconds: 3600, label: '20 per hour' },
+                ]);
+
+                const collection = await this.collectionsService.findById(collectionId);
+                if (!collection || collection.userId !== user.id) {
+                    return {
+                        isError: true,
+                        content: [{ type: 'text', text: 'Collection not found.' }],
+                    };
+                }
+
+                const links = await this.articleCollectionsService.findByCollectionId(collection.id);
+                const articleIds = links.map((l) => l.articleId).filter((id): id is string => Boolean(id));
+                const articles = (await this.articlesService.findByIds(articleIds))
+                    .filter((a) => Boolean(a.content || a.excerpt))
+                    .slice(0, 12);
+
+                if (articles.length < 2) {
+                    return {
+                        isError: true,
+                        content: [{ type: 'text', text: 'Add at least 2 readable articles to this collection to synthesize a brief.' }],
+                    };
+                }
+
+                const corpus = articles
+                    .map((a, idx) => {
+                        const snippet = (a.content || a.excerpt || '').replace(/\s+/g, ' ').trim().slice(0, 2200);
+                        return `[${idx + 1}] Title: ${a.title}\nSource: ${a.siteName || a.url || 'Saved Article'}\nContent: ${snippet}`;
+                    })
+                    .join('\n\n---\n\n');
+
+                const result = await this.generationService.generateText({
+                    model: 'pro',
+                    systemInstruction:
+                        'You are an editorial research analyst for LaterLeaf. Synthesize a curated collection of saved articles into a crisp, scannable Markdown brief. Cite articles inline by title or [1], [2] number. Be concrete and avoid generic filler.',
+                    prompt: `Collection: "${collection.name}"${collection.description ? `\nDescription: ${collection.description}` : ''}\n\nArticles (${articles.length}):\n\n${corpus}\n\nWrite a concise Markdown research brief with exactly these four headings:\n## Shared Themes\n## Key Takeaways\n## Where Authors Disagree (or Nuances)\n## Questions Worth Exploring Next`,
+                });
+
+                return {
+                    content: [
+                        {
+                            type: 'text',
+                            text: JSON.stringify(
+                                {
+                                    collectionName: collection.name,
+                                    articleCount: articles.length,
+                                    synthesis: result.text.trim(),
+                                    sources: articles.map((a) => ({ id: a.id, title: a.title || 'Saved Article', url: a.url })),
+                                },
+                                null,
+                                2,
+                            ),
+                        },
+                    ],
+                };
+            },
+        );
+
+        server.registerTool(
+            'generate_podcast_overview',
+            {
+                title: 'Generate Podcast Overview [Pro]',
+                description:
+                    'LaterLeaf Pro: Generate (or fetch the cached audio URL for) a multi-speaker AI podcast overview of any saved article, PDF, or note.',
+                inputSchema: {
+                    id: z.string().min(1),
+                    duration: z.enum(['short', 'medium', 'long']).optional().default('medium'),
+                    style: z.enum(['casual', 'professional', 'educational']).optional().default('casual'),
+                    language: z.string().max(16).optional().default('en'),
+                },
+            },
+            async ({ id, duration, style, language }) => {
+                if (!user.isPro) {
+                    return this.proRequiredResponse('Podcast Audio Overviews');
+                }
+
+                const isStandalone = id.startsWith('pasted-');
+                const userArticle = isStandalone
+                    ? await this.userArticlesService.findById(id.slice('pasted-'.length))
+                    : await this.userArticlesService.findByUserAndArticle(user.id, id);
+
+                if (!userArticle || userArticle.userId !== user.id) {
+                    return {
+                        isError: true,
+                        content: [{ type: 'text', text: 'Article or document not found in your library.' }],
+                    };
+                }
+
+                if (userArticle.audioLocation) {
+                    return {
+                        content: [
+                            {
+                                type: 'text',
+                                text: JSON.stringify({ status: 'completed', id, audioUrl: userArticle.audioLocation }, null, 2),
+                            },
+                        ],
+                    };
+                }
+
+                if (userArticle.audioStatus === 'pending') {
+                    return {
+                        content: [
+                            {
+                                type: 'text',
+                                text: JSON.stringify({
+                                    status: 'processing',
+                                    id,
+                                    message: 'Podcast overview is currently generating. Call this tool again shortly for the audio URL.',
+                                }, null, 2),
+                            },
+                        ],
+                    };
+                }
+
+                let title = 'Untitled Article';
+                let content = '';
+                if (isStandalone) {
+                    title = userArticle.pastedTitle?.trim() || 'Untitled Document';
+                    content = userArticle.pastedContent || '';
+                } else {
+                    const article = await this.articlesService.findById(id);
+                    title = article?.title || 'Untitled Article';
+                    content = article?.content || '';
+                }
+
+                if (!content.trim()) {
+                    return {
+                        isError: true,
+                        content: [{ type: 'text', text: 'This item has no readable content for podcast generation.' }],
+                    };
+                }
+
+                await this.rateLimitService.enforce(user.id, 'podcast', [
+                    { limit: 3, windowSeconds: 60, label: '3 per minute' },
+                    { limit: 15, windowSeconds: 3600, label: '15 per hour' },
+                ]);
+
+                await this.userArticlesService.updateById(userArticle.id, {
+                    audioStatus: 'pending',
+                    audioLanguage: language,
+                });
+
+                await this.jobQueueService.addAudioJob({
+                    articleId: id,
+                    userId: user.id,
+                    title,
+                    content,
+                    duration,
+                    style,
+                    language,
+                });
+
+                return {
+                    content: [
+                        {
+                            type: 'text',
+                            text: JSON.stringify(
+                                {
+                                    status: 'processing',
+                                    id,
+                                    title,
+                                    message: 'Podcast overview queued! Call this tool again in ~30-60 seconds or open LaterLeaf to listen.',
+                                },
+                                null,
+                                2,
+                            ),
+                        },
+                    ],
+                };
+            },
+        );
+
+        server.registerTool(
+            'generate_morning_briefing',
+            {
+                title: 'Generate Morning Briefing Podcast [Pro]',
+                description:
+                    'LaterLeaf Pro: Generate a personal Morning Briefing audio episode stitching together the user\'s 3-5 newest unread articles, saved to both their library and Private Podcast RSS feed.',
+                inputSchema: {},
+            },
+            async () => {
+                if (!user.isPro) {
+                    return this.proRequiredResponse('Personal Morning Briefing');
+                }
+
+                await this.rateLimitService.enforce(user.id, 'mcp-briefing', [
+                    { limit: 2, windowSeconds: 3600, label: '2 per hour' },
+                ]);
+
+                const links = (await this.userArticlesService.findAllForUser(user.id))
+                    .filter((ua) => !ua.isArchived && Boolean(ua.articleId))
+                    .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())
+                    .slice(0, 10);
+
+                const articleIds = links.map((ua) => ua.articleId).filter((id): id is string => Boolean(id));
+                const articles = articleIds.length > 0 ? await this.articlesService.findByIds(articleIds) : [];
+                const articleMap = new Map(articles.map((a) => [a.id, a]));
+
+                const selected = links
+                    .map((ua) => ({ ua, article: ua.articleId ? articleMap.get(ua.articleId) : undefined }))
+                    .filter(({ ua, article }) => Boolean(article && (ua.summary || article.excerpt || article.content)))
+                    .slice(0, 5);
+
+                if (selected.length === 0) {
+                    return {
+                        isError: true,
+                        content: [{ type: 'text', text: 'Save at least 1 readable article to generate a Morning Briefing.' }],
+                    };
+                }
+
+                const storiesContext = selected
+                    .map(({ ua, article }, idx) => {
+                        const body = (ua.summary || article?.excerpt || article?.content || '')
+                            .replace(/\s+/g, ' ')
+                            .trim()
+                            .slice(0, 1400);
+                        return `Story ${idx + 1}: ${article?.title}\nSource: ${article?.siteName || article?.url || 'LaterLeaf'}\nDetails: ${body}`;
+                    })
+                    .join('\n\n');
+
+                const dateLabel = new Date().toLocaleDateString('en-US', {
+                    month: 'short',
+                    day: 'numeric',
+                    year: 'numeric',
+                });
+
+                const scriptResult = await this.generationService.generateText({
+                    model: 'pro',
+                    systemInstruction:
+                        'You are the calm, engaging host of LaterLeaf Morning Briefing. Write a natural spoken-word audio script (350-550 words) covering the user\'s saved stories with smooth transitions. Do not use Markdown, bullet points, or stage directions—write pure spoken prose ready for text-to-speech.',
+                    prompt: `Date: ${dateLabel}\nStories (${selected.length}):\n\n${storiesContext}\n\nWrite today's LaterLeaf Morning Briefing script.`,
+                });
+
+                const script = scriptResult.text.trim();
+                const speech = await this.genAiService.generateSpeech(script, true, {
+                    voice: 'Puck',
+                    speed: 1.0,
+                    format: 'm4a',
+                });
+
+                const briefingKeyId = `briefing-${randomUUID().slice(0, 8)}`;
+                const mimeType = speech.format === 'wav' ? 'audio/wav' : 'audio/mp4';
+                const audioUrl = await this.storageService.uploadAudio(
+                    briefingKeyId,
+                    speech.audioBuffer,
+                    user.id,
+                    'podcast',
+                    { format: speech.format, mimeType },
+                );
+
+                const title = `Morning Briefing — ${dateLabel}`;
+                const savedBriefing = await this.userArticlesService.create({
+                    userId: user.id,
+                    pastedTitle: title,
+                    pastedContent: script,
+                    sourceType: 'paste',
+                    summary: script,
+                    audioLocation: audioUrl,
+                    audioStatus: 'completed',
+                    hasContent: true,
+                    status: 'unread',
+                    isBookmarked: false,
+                    isLiked: false,
+                    isArchived: false,
+                    updatedAt: new Date(),
+                    createdAt: new Date(),
+                });
+
+                return {
+                    content: [
+                        {
+                            type: 'text',
+                            text: JSON.stringify(
+                                {
+                                    id: `pasted-${savedBriefing.id}`,
+                                    title,
+                                    audioUrl,
+                                    articleCount: selected.length,
+                                    script,
                                 },
                                 null,
                                 2,
