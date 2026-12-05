@@ -217,6 +217,54 @@ export class StorageService {
     }
 
     /**
+     * Uploads a private user file (e.g. PDF) to Cloudflare R2 and returns the R2 object key.
+     */
+    async uploadPrivateFile(
+        userId: string,
+        fileBuffer: Buffer,
+        extension: string,
+        mimeType: string,
+        folder = 'pdfs',
+    ): Promise<string> {
+        const sanitizedExt = extension.replace(/[^a-z0-9]/gi, '').toLowerCase() || 'bin';
+        const key = `${folder}/${userId}/${crypto.randomUUID()}.${sanitizedExt}`;
+
+        try {
+            await this.s3.send(
+                new PutObjectCommand({
+                    Bucket: process.env.CF_R2_BUCKET_NAME!,
+                    Key: key,
+                    Body: fileBuffer,
+                    ContentType: mimeType,
+                }),
+            );
+
+            this.logger.log(`Uploaded private ${folder} object (${this.formatBytes(fileBuffer.length)}): ${key}`);
+            return key;
+        } catch (error) {
+            this.logger.error(`Failed to upload private ${folder} file to R2`, error as Error);
+            throw new Error('File upload to storage failed');
+        }
+    }
+
+    /**
+     * Deletes an object from R2 storage by its key.
+     */
+    async deleteObjectByKey(key: string): Promise<void> {
+        try {
+            await this.s3.send(
+                new DeleteObjectCommand({
+                    Bucket: process.env.CF_R2_BUCKET_NAME!,
+                    Key: key,
+                }),
+            );
+            this.logger.log(`Deleted R2 object: ${key}`);
+        } catch (error) {
+            this.logger.warn(`Failed to delete R2 object ${key}: ${error instanceof Error ? error.message : error}`);
+        }
+    }
+
+    /**
      * Deletes podcast audio from R2 storage
      */
     async deletePodcastAudio(audioUrl: string): Promise<void> {

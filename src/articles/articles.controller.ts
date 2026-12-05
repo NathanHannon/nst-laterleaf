@@ -18,8 +18,11 @@ import {
     Res,
     ServiceUnavailableException,
     UnauthorizedException,
+    UploadedFile,
     UseGuards,
+    UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { ConfigService } from '@nestjs/config';
 import type { Response } from 'express';
 import { FindOptionsWhere } from 'typeorm';
@@ -57,12 +60,16 @@ type ArticleWithStatus = Partial<Article> & {
     summaryLanguage?: string;
     isUrlOnly?: boolean;
     isPastedText?: boolean;
+    sourceType?: 'web' | 'paste' | 'newsletter' | 'pdf';
+    hasFile?: boolean;
     hasContent?: boolean;
     audioLocation?: string;
 };
 
 const MAX_PASTED_TEXT_BYTES = 64 * 1024;
 const MAX_PASTED_TITLE_LENGTH = 120;
+const MAX_PDF_UPLOAD_BYTES = 15 * 1024 * 1024;
+const MAX_EXTRACTED_PDF_CHARS = 300_000;
 
 const escapeHtml = (value: string): string =>
     value.replace(/[&<>"']/g, (character) => ({
@@ -212,7 +219,15 @@ export class ArticlesController {
 
     private toPastedTextEntry(userArticle: UserArticle): ArticleWithStatus {
         const content = userArticle.pastedContent || '';
-        const firstLine = content.split(/\r?\n/).map((line) => line.trim()).find(Boolean) || 'Pasted text';
+        const sourceType = userArticle.sourceType || (userArticle.originalUrl?.startsWith('newsletter:') ? 'newsletter' : 'paste');
+        const defaultLabel =
+            sourceType === 'pdf'
+                ? 'PDF Document'
+                : sourceType === 'newsletter'
+                    ? 'Newsletter'
+                    : 'Pasted text';
+        const firstLine = content.split(/\r?\n/).map((line) => line.trim()).find(Boolean) || defaultLabel;
+        const wordCount = content.trim() ? content.trim().split(/\s+/).length : 0;
 
         return {
             id: `pasted-${userArticle.id}`,
@@ -221,7 +236,8 @@ export class ArticlesController {
             content,
             contentHtml: plainTextToHtml(content),
             excerpt: content.replace(/\s+/g, ' ').slice(0, 240),
-            siteName: 'Pasted text',
+            siteName: defaultLabel,
+            readingTime: wordCount > 0 ? Math.max(1, Math.round(wordCount / 220)) : 1,
             createdAt: userArticle.createdAt,
             updatedAt: userArticle.updatedAt,
             userArticleId: userArticle.id,
@@ -233,6 +249,8 @@ export class ArticlesController {
             summaryLanguage: userArticle.summaryLanguage || 'en',
             hasContent: true,
             isPastedText: true,
+            sourceType,
+            hasFile: Boolean(userArticle.fileKey),
         };
     }
 
@@ -1191,6 +1209,7 @@ export class ArticlesController {
             userId: user.id,
             pastedContent: content,
             pastedTitle: title || null,
+            sourceType: 'paste',
             hasContent: true,
             createdAt: new Date(),
             updatedAt: new Date(),
@@ -1206,6 +1225,100 @@ export class ArticlesController {
             }
         } catch (error) {
             this.logger.warn(`Pasted text was saved without an embedding: ${error instanceof Error ? error.message : error}`);
+        }
+
+        return this.toPastedTextEntry(userArticle);
+    }
+
+    @Post('upload-pdf')
+    @UseGuards(TurnstileGuard)
+    @TurnstileAction('article-import')
+    @UseInterceptors(
+        FileInterceptor('file', {
+            limits: { fileSize: MAX_PDF_UPLOAD_BYTES },
+        }),
+    )
+    async uploadPdf(
+        @CurrentUser() currentUser: ClerkUserProfile,
+        @UploadedFile() file: Express.Multer.File | undefined,
+        @Body('title') rawTitle?: string,
+    ): Promise<ArticleWithStatus> {
+        if (!file || !file.buffer?.length) {
+            throw new BadRequestException('Please choose a PDF file to upload.');
+        }
+
+        const isPdfHeader = file.buffer.subarray(0, 5).toString('ascii') === '%PDF-';
+        if (!isPdfHeader) {
+            throw new BadRequestException('Uploaded file does not appear to be a valid PDF.');
+        }
+
+        const customTitle = rawTitle?.trim();
+        if (customTitle && customTitle.length > MAX_PASTED_TITLE_LENGTH) {
+            throw new BadRequestException(`Title must be ${MAX_PASTED_TITLE_LENGTH} characters or less.`);
+        }
+
+        const { user } = await this.getAuthContext(currentUser);
+        await this.rateLimitService.enforce(user.id, 'import', RATE_LIMITS.import);
+        await this.rateLimitService.enforce(GLOBAL_RATE_LIMIT_KEY, 'import', GLOBAL_RATE_LIMITS.import);
+
+        let extractedText = '';
+        try {
+            const { extractText, getDocumentProxy } = await import('unpdf');
+            const pdf = await getDocumentProxy(new Uint8Array(file.buffer));
+            const result = await extractText(pdf, { mergePages: true });
+            extractedText = (Array.isArray(result.text) ? result.text.join('\n\n') : result.text || '')
+                .replace(/\r\n/g, '\n')
+                .replace(/[ \t]+\n/g, '\n')
+                .replace(/\n{3,}/g, '\n\n')
+                .trim();
+        } catch (error) {
+            this.logger.warn(`PDF text extraction failed: ${error instanceof Error ? error.message : error}`);
+            throw new BadRequestException('Could not read this PDF. It may be corrupted or password-protected.');
+        }
+
+        if (!extractedText) {
+            throw new BadRequestException(
+                'This PDF has no selectable text (it may be a scanned image). Only text-based PDFs are supported right now.',
+            );
+        }
+
+        const normalizedContent = extractedText.slice(0, MAX_EXTRACTED_PDF_CHARS);
+        const filenameTitle = (file.originalname || '')
+            .replace(/\.pdf$/i, '')
+            .replace(/[_-]+/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+        const title = (customTitle || filenameTitle || 'Untitled PDF').slice(0, MAX_PASTED_TITLE_LENGTH);
+
+        const fileKey = await this.storageService.uploadPrivateFile(
+            user.id,
+            file.buffer,
+            'pdf',
+            'application/pdf',
+            'pdfs',
+        );
+
+        const userArticle = await this.userArticlesService.create({
+            userId: user.id,
+            pastedContent: normalizedContent,
+            pastedTitle: title,
+            sourceType: 'pdf',
+            fileKey,
+            hasContent: true,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+        });
+
+        try {
+            const embedding = await this.genAiService.generateEmbeddings(
+                `${title}\n${normalizedContent.slice(0, 24_000)}`,
+                { purpose: 'article_storage', contextId: `pasted-${userArticle.id}` },
+            );
+            if (embedding.length > 0) {
+                await this.userArticlesService.savePastedEmbedding(userArticle.id, user.id, embedding);
+            }
+        } catch (error) {
+            this.logger.warn(`PDF was saved without an embedding: ${error instanceof Error ? error.message : error}`);
         }
 
         return this.toPastedTextEntry(userArticle);
@@ -1459,6 +1572,10 @@ export class ArticlesController {
             }
         }
 
+        if (userArticle.fileKey) {
+            await this.storageService.deleteObjectByKey(userArticle.fileKey);
+        }
+
         await this.userArticlesService.delete(userArticle);
 
         if (!isStandaloneEntry && userArticle.articleId) {
@@ -1625,6 +1742,46 @@ export class ArticlesController {
             );
         }
 
+        if (id.startsWith('pasted-')) {
+            const { userArticle } = await this.resolveUserArticle(id, user.id);
+            const textContent = userArticle.pastedContent?.trim();
+            if (!textContent) {
+                throw new NotFoundException('Document content not found or is empty.');
+            }
+
+            const existingAudioUrl = await this.storageService.checkAudioExists(id, user.id, 'single', {
+                voice,
+                speed: parsedSpeed,
+            });
+            if (existingAudioUrl) {
+                res.redirect(existingAudioUrl);
+                return;
+            }
+
+            await this.rateLimitService.enforce(user.id, 'audio', RATE_LIMITS.audio, { failOpen: false });
+            await this.rateLimitService.enforce(GLOBAL_RATE_LIMIT_KEY, 'audio', GLOBAL_RATE_LIMITS.audio, { failOpen: false });
+
+            const { audioBuffer, format } = await this.genAiService.generateSpeech(textContent, hasProAccess, {
+                voice,
+                speed: parsedSpeed,
+            });
+
+            try {
+                await this.storageService.uploadAudio(id, audioBuffer, user.id, 'single', {
+                    format,
+                    voice,
+                    speed: parsedSpeed,
+                });
+            } catch (error) {
+                console.error('⚠️ Failed to save single-speaker audio to R2:', error);
+            }
+
+            res.setHeader('Content-Type', `audio/${format}`);
+            res.setHeader('Content-Length', String(audioBuffer.length));
+            res.status(200).send(audioBuffer);
+            return;
+        }
+
         const article = await this.articlesService.findById(id);
         if (!article?.content) {
             throw new NotFoundException('Article content not found or is empty.');
@@ -1700,7 +1857,9 @@ export class ArticlesController {
             );
         }
 
-        const userArticleLink = await this.userArticlesService.findByUserAndArticle(user.id, id);
+        const userArticleLink = id.startsWith('pasted-')
+            ? (await this.resolveUserArticle(id, user.id)).userArticle
+            : await this.userArticlesService.findByUserAndArticle(user.id, id);
         if (!userArticleLink?.summary || userArticleLink.summary === 'pending') {
             throw new NotFoundException('Summary not found or is still being generated.');
         }
@@ -1747,7 +1906,10 @@ export class ArticlesController {
             );
         }
 
-        const userArticle = await this.userArticlesService.findByUserAndArticle(user.id, id);
+        const isStandalone = id.startsWith('pasted-');
+        const userArticle = isStandalone
+            ? (await this.resolveUserArticle(id, user.id)).userArticle
+            : await this.userArticlesService.findByUserAndArticle(user.id, id);
 
         if (userArticle?.audioLocation && !forceRegenerate) {
             return { audioUrl: userArticle.audioLocation };
@@ -1770,9 +1932,21 @@ export class ArticlesController {
             throw new BadRequestException('Cannot generate podcast for URL-only entries.');
         }
 
-        const article = await this.articlesService.findById(id);
-        if (!article?.content) {
-            throw new NotFoundException('Article content not found.');
+        let podcastTitle = 'Untitled Article';
+        let podcastContent = '';
+        if (isStandalone) {
+            podcastTitle = userArticle?.pastedTitle?.trim() || 'Untitled Document';
+            podcastContent = userArticle?.pastedContent || '';
+            if (!podcastContent.trim()) {
+                throw new NotFoundException('Document content not found.');
+            }
+        } else {
+            const article = await this.articlesService.findById(id);
+            if (!article?.content) {
+                throw new NotFoundException('Article content not found.');
+            }
+            podcastTitle = article.title || 'Untitled Article';
+            podcastContent = article.content;
         }
 
         // `force=true` skips both caches above, so this is the only guard on repeat generation.
@@ -1788,8 +1962,8 @@ export class ArticlesController {
             await this.jobQueueService.addAudioJob({
                 articleId: id,
                 userId: user.id,
-                title: article.title || 'Untitled Article',
-                content: article.content,
+                title: podcastTitle,
+                content: podcastContent,
                 duration,
                 style,
                 voices,
@@ -1824,7 +1998,9 @@ export class ArticlesController {
             );
         }
 
-        const userArticle = await this.userArticlesService.findByUserAndArticle(user.id, id);
+        const userArticle = id.startsWith('pasted-')
+            ? (await this.resolveUserArticle(id, user.id)).userArticle
+            : await this.userArticlesService.findByUserAndArticle(user.id, id);
         if (!userArticle) {
             throw new NotFoundException('Article not found for this user.');
         }
@@ -1878,7 +2054,9 @@ export class ArticlesController {
             throw new UnauthorizedException('Download requires valid Pro subscription.');
         }
 
-        const userArticle = await this.userArticlesService.findByUserAndArticle(user.id, id);
+        const userArticle = id.startsWith('pasted-')
+            ? (await this.resolveUserArticle(id, user.id)).userArticle
+            : await this.userArticlesService.findByUserAndArticle(user.id, id);
         if (!userArticle || !userArticle.audioLocation) {
             throw new NotFoundException('Podcast not found for this article.');
         }
@@ -1922,7 +2100,13 @@ export class ArticlesController {
             return { hasAudio: false, canGenerate: false, isProUser: hasProAccess, audioLanguage: undefined };
         }
 
-        const userArticle = await this.userArticlesService.findByUserAndArticle(user.id, id);
+        let userArticle: UserArticle | null;
+        if (id.startsWith('pasted-')) {
+            const candidate = await this.userArticlesService.findById(id.slice('pasted-'.length));
+            userArticle = candidate && candidate.userId === user.id ? candidate : null;
+        } else {
+            userArticle = await this.userArticlesService.findByUserAndArticle(user.id, id);
+        }
         if (userArticle?.audioLocation) {
             return {
                 hasAudio: true,

@@ -93,13 +93,21 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
         this.logger.log('Job Workers started.');
     }
 
+    private async findUserArticleForJob(userId: string, articleId: string) {
+        if (articleId.startsWith('pasted-')) {
+            const userArticle = await this.userArticlesService.findById(articleId.slice('pasted-'.length));
+            return userArticle && userArticle.userId === userId ? userArticle : null;
+        }
+        return this.userArticlesService.findByUserAndArticle(userId, articleId);
+    }
+
     private async processSummaryJob(data: SummaryJobData) {
         const { articleId, userId, content, isPro, language, provider } = data;
         this.logger.log(`[Worker] Processing summary for article ${articleId} (Pro: ${isPro}, Lang: ${language ?? 'en'})`);
         try {
             const summary = await this.genAiService.generateSummary(content, isPro, undefined, language, provider);
             if (summary) {
-                const userArticle = await this.userArticlesService.findByUserAndArticle(userId, articleId);
+                const userArticle = await this.findUserArticleForJob(userId, articleId);
                 if (userArticle) {
                     await this.userArticlesService.updateById(userArticle.id, {
                         summary,
@@ -127,7 +135,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
                 format: audioResult.format,
                 mimeType: audioResult.mimeType,
             });
-            const userArticle = await this.userArticlesService.findByUserAndArticle(userId, articleId);
+            const userArticle = await this.findUserArticleForJob(userId, articleId);
             if (userArticle) {
                 await this.userArticlesService.updateById(userArticle.id, {
                     audioLocation: publicUrl,
@@ -151,7 +159,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
         } catch (error) {
             this.logger.error(`[Worker] Audio job failed for ${articleId}:`, error);
             try {
-                const userArticle = await this.userArticlesService.findByUserAndArticle(userId, articleId);
+                const userArticle = await this.findUserArticleForJob(userId, articleId);
                 if (userArticle) await this.userArticlesService.updateById(userArticle.id, { audioStatus: 'failed' });
             } catch (dbError) {
                 this.logger.error('[Worker] Failed to update audio failure status:', dbError);

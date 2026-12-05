@@ -187,6 +187,7 @@ export class NewsletterWebhookController {
                 pastedTitle: title,
                 pastedContent: plainContent,
                 originalUrl: `newsletter:${senderTag}`,
+                sourceType: 'newsletter',
                 hasContent: true,
                 status: 'unread',
                 isBookmarked: false,

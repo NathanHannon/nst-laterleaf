@@ -43,14 +43,9 @@ export class TagsController {
             throw new NotFoundException('User article not found or permission denied.');
         }
 
-        if (!userArticle.articleId) {
-            return [];
-        }
-
-        const embedding = await this.articlesService.getEmbeddingVector(userArticle.articleId);
-        if (!embedding) {
-            return []; // No embedding to compare against
-        }
+        const embedding = userArticle.articleId
+            ? await this.articlesService.getEmbeddingVector(userArticle.articleId)
+            : await this.userArticlesService.getPastedEmbeddingVector(userArticle.id, user.id);
 
         // 2. Get existing tags to exclude them from suggestions.
         const existingLinks = await this.userArticleTagsService.findByUserArticleId(userArticleId);
@@ -71,13 +66,15 @@ export class TagsController {
         }
 
         // Similar existing tags from the global tag pool.
-        const existingTagIds = existingTags.map((tag) => tag.id).filter(Boolean);
-        const similarTags = await this.tagsService.findSimilar(embedding, existingTagIds, 5);
-        for (const tagWithScore of similarTags) {
-            const normalized = tagWithScore.name.toLowerCase().trim();
-            if (normalized && !seenTagNames.has(normalized)) {
-                seenTagNames.add(normalized);
-                suggestions.push(tagWithScore);
+        if (embedding) {
+            const existingTagIds = existingTags.map((tag) => tag.id).filter(Boolean);
+            const similarTags = await this.tagsService.findSimilar(embedding, existingTagIds, 5);
+            for (const tagWithScore of similarTags) {
+                const normalized = tagWithScore.name.toLowerCase().trim();
+                if (normalized && !seenTagNames.has(normalized)) {
+                    seenTagNames.add(normalized);
+                    suggestions.push(tagWithScore);
+                }
             }
         }
 

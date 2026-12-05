@@ -97,6 +97,12 @@ export class UserArticle {
     @Column({ name: 'original_url', nullable: true })
     originalUrl?: string;
 
+    @Column({ name: 'source_type', type: 'varchar', length: 32, default: 'web' })
+    sourceType?: 'web' | 'paste' | 'newsletter' | 'pdf';
+
+    @Column({ name: 'file_key', type: 'text', nullable: true })
+    fileKey?: string | null;
+
     @Column({ name: 'created_at', type: 'timestamp', nullable: true })
     createdAt: Date;
 

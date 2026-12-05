@@ -1,9 +1,10 @@
-import { BadRequestException, Body, Controller, NotFoundException, Param, Post, UnauthorizedException, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, NotFoundException, Optional, Param, Post, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
 import { UsersService } from '../users/users.service';
 import { ArticlesService } from './articles.service';
+import { UserArticlesService } from './user-articles.service';
 import { GenAiService } from '../genai/gen-ai.service';
 import { RateLimitService } from '../common/rate-limit/rate-limit.service';
 import { GLOBAL_RATE_LIMIT_KEY, GLOBAL_RATE_LIMITS } from '../common/rate-limit/global-rate-limits';
@@ -18,6 +19,7 @@ export class ArticleTranslationController {
         private readonly genAiService: GenAiService,
         private readonly usersService: UsersService,
         private readonly rateLimitService: RateLimitService,
+        @Optional() private readonly userArticlesService?: UserArticlesService,
     ) { }
 
     @Post(':id/translate')
@@ -36,12 +38,31 @@ export class ArticleTranslationController {
             { limit: 20, windowSeconds: 3600, label: '20 per hour' },
         ]);
         await this.rateLimitService.enforce(GLOBAL_RATE_LIMIT_KEY, 'translate', GLOBAL_RATE_LIMITS.translate);
+
+        const { targetLanguage } = request;
+
+        if (id.startsWith('pasted-')) {
+            const userArticle = await this.userArticlesService?.findById(id.slice('pasted-'.length));
+            if (!userArticle || userArticle.userId !== dbUser.id) {
+                throw new NotFoundException('Article not found');
+            }
+            const contentToTranslate = userArticle.pastedContent?.trim();
+            if (!contentToTranslate) {
+                throw new BadRequestException('Document has no content to translate');
+            }
+            const translation = await this.genAiService.translateArticle(contentToTranslate, targetLanguage, false);
+            return {
+                translation,
+                language: targetLanguage,
+                cached: false,
+            };
+        }
+
         const article = await this.articlesService.findById(id);
         if (!article) {
             throw new NotFoundException('Article not found');
         }
 
-        const { targetLanguage } = request;
         const existingTranslations = article.translations || {};
 
         if (existingTranslations[targetLanguage]) {

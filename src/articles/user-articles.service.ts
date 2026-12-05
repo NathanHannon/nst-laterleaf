@@ -58,6 +58,21 @@ export class UserArticlesService {
         );
     }
 
+    async getPastedEmbeddingVector(id: string, userId: string): Promise<number[] | null> {
+        const results = await this.userArticlesRepository.query(
+            `SELECT pasted_embedding::text AS embedding
+             FROM public.user_articles
+             WHERE id = $1 AND user_id = $2`,
+            [id, userId],
+        );
+        const raw = results[0]?.embedding as string | undefined;
+        if (!raw) return null;
+        return raw
+            .slice(1, -1)
+            .split(',')
+            .map((n) => parseFloat(n));
+    }
+
     async semanticSearchPasted(embedding: number[], userId: string, limit = 10): Promise<Array<{
         userArticleId: string;
         title: string;
