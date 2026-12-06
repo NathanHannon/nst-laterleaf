@@ -29,6 +29,11 @@ export class CuratedFeedFetchingService {
         private readonly contentExtractionService: ContentExtractionService,
     ) {
         this.parser = new Parser({
+            timeout: 15000,
+            headers: {
+                'User-Agent': 'LaterLeaf/1.0 (+https://laterleaf.com)',
+                Accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
+            },
             customFields: {
                 item: [['content:encoded', 'contentEncoded']],
             },
@@ -88,7 +93,8 @@ export class CuratedFeedFetchingService {
                     );
                 }
             } catch (error) {
-                this.logger.error(`Failed to fetch or parse feed: ${feedConfig.name}`, error);
+                const message = error instanceof Error ? error.message : String(error);
+                this.logger.error(`Failed to fetch or parse feed: ${feedConfig.name} (${feedConfig.url}) - ${message}`);
             }
         }
 
