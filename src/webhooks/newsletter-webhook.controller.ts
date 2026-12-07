@@ -82,6 +82,15 @@ export class NewsletterWebhookController {
         return a.length === b.length && timingSafeEqual(a, b);
     }
 
+    private isProOrAdmin(clerkId: string, isPro: boolean, role?: unknown): boolean {
+        if (isPro || role === 'admin') return true;
+        const adminClerkIds = (process.env.ADMIN_CLERK_IDS || '')
+            .split(',')
+            .map((id) => id.trim())
+            .filter(Boolean);
+        return adminClerkIds.includes(clerkId);
+    }
+
     private async countWeeklyNewsletters(userId: string): Promise<number> {
         const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
         return this.userArticlesRepository.count({
@@ -114,12 +123,17 @@ export class NewsletterWebhookController {
 
         const address = buildNewsletterAddress(user.id, this.getInboundDomain(), this.getSigningSecret());
         const weeklyUsed = await this.countWeeklyNewsletters(user.id);
+        const hasPro = this.isProOrAdmin(
+            user.clerkId,
+            Boolean(user.isPro),
+            currentUser.publicMetadata?.role,
+        );
 
         return {
             address,
             weeklyUsed,
-            weeklyLimit: user.isPro ? null : FREE_WEEKLY_NEWSLETTER_LIMIT,
-            isPro: Boolean(user.isPro),
+            weeklyLimit: hasPro ? null : FREE_WEEKLY_NEWSLETTER_LIMIT,
+            isPro: hasPro,
         };
     }
 
@@ -154,7 +168,8 @@ export class NewsletterWebhookController {
             throw new NotFoundException('User not found.');
         }
 
-        if (!user.isPro) {
+        const hasPro = this.isProOrAdmin(user.clerkId, Boolean(user.isPro));
+        if (!hasPro) {
             const weeklyUsed = await this.countWeeklyNewsletters(user.id);
             if (weeklyUsed >= FREE_WEEKLY_NEWSLETTER_LIMIT) {
                 throw new ForbiddenException(
