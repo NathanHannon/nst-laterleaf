@@ -6,6 +6,7 @@ import {
     Get,
     Headers,
     HttpCode,
+    HttpException,
     HttpStatus,
     Logger,
     NotFoundException,
@@ -31,6 +32,7 @@ import {
 } from './newsletter-inbox.utils';
 
 const FREE_WEEKLY_NEWSLETTER_LIMIT = 10;
+const DEFAULT_PRO_DAILY_NEWSLETTER_CAP = 100;
 
 interface InboundNewsletterPayload {
     to?: string;
@@ -100,6 +102,22 @@ export class NewsletterWebhookController {
                 createdAt: MoreThan(sevenDaysAgo),
             },
         });
+    }
+
+    private async countDailyNewsletters(userId: string): Promise<number> {
+        const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+        return this.userArticlesRepository.count({
+            where: {
+                userId,
+                originalUrl: Like('newsletter:%'),
+                createdAt: MoreThan(oneDayAgo),
+            },
+        });
+    }
+
+    private getProDailyCap(): number {
+        const parsed = Number(process.env.NEWSLETTER_PRO_DAILY_LIMIT);
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_PRO_DAILY_NEWSLETTER_CAP;
     }
 
     @Get('address')
@@ -174,6 +192,18 @@ export class NewsletterWebhookController {
             if (weeklyUsed >= FREE_WEEKLY_NEWSLETTER_LIMIT) {
                 throw new ForbiddenException(
                     `Weekly free newsletter limit (${FREE_WEEKLY_NEWSLETTER_LIMIT}/week) reached. Upgrade to LaterLeaf Pro for unlimited newsletters.`,
+                );
+            }
+        } else {
+            const dailyCap = this.getProDailyCap();
+            const dailyUsed = await this.countDailyNewsletters(user.id);
+            if (dailyUsed >= dailyCap) {
+                this.logger.warn(
+                    `Pro fair-use daily newsletter cap (${dailyCap}/day) reached for user ${user.id}`,
+                );
+                throw new HttpException(
+                    `Daily fair-use newsletter limit (${dailyCap}/day) reached. Please try again tomorrow.`,
+                    HttpStatus.TOO_MANY_REQUESTS,
                 );
             }
         }
