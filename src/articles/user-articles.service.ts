@@ -31,7 +31,7 @@ export class UserArticlesService {
      */
     findUrlOnlyEntries(): Promise<UserArticle[]> {
         return this.userArticlesRepository.find({
-            where: { articleId: IsNull(), originalUrl: Not(IsNull()) },
+            where: { articleId: IsNull(), pastedContent: IsNull(), originalUrl: Not(IsNull()) },
         });
     }
 

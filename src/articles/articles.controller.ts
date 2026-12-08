@@ -229,9 +229,14 @@ export class ArticlesController {
         const firstLine = content.split(/\r?\n/).map((line) => line.trim()).find(Boolean) || defaultLabel;
         const wordCount = content.trim() ? content.trim().split(/\s+/).length : 0;
 
+        const preservedUrl =
+            userArticle.originalUrl && /^https?:\/\//i.test(userArticle.originalUrl)
+                ? userArticle.originalUrl
+                : '';
+
         return {
             id: `pasted-${userArticle.id}`,
-            url: '',
+            url: preservedUrl,
             title: userArticle.pastedTitle?.trim() || (firstLine.length > 120 ? `${firstLine.slice(0, 117)}...` : firstLine),
             content,
             contentHtml: plainTextToHtml(content),
@@ -714,6 +719,7 @@ export class ArticlesController {
     ): Promise<{
         success: boolean;
         article?: Article;
+        userArticleId?: string;
         message?: string;
         extractionMethod?: 'static' | 'failed' | 'pre-fetched';
         processingTimeMs?: number;
@@ -893,7 +899,7 @@ export class ArticlesController {
                     };
                 }
 
-                await this.userArticlesService.create({ userId, originalUrl: rawUrl, hasContent: false });
+                const urlOnlyEntry = await this.userArticlesService.create({ userId, originalUrl: rawUrl, hasContent: false });
 
                 const errorMessage = extractionError instanceof Error ? extractionError.message : 'Unknown extraction error';
                 let friendlyMessage =
@@ -915,6 +921,7 @@ export class ArticlesController {
 
                 return {
                     success: false,
+                    userArticleId: urlOnlyEntry.id,
                     message: friendlyMessage,
                     extractionMethod: 'failed',
                     processingTimeMs,
@@ -1187,7 +1194,7 @@ export class ArticlesController {
     @TurnstileAction('article-import')
     async savePastedText(
         @CurrentUser() currentUser: ClerkUserProfile,
-        @Body() body: { content?: string; title?: string },
+        @Body() body: { content?: string; title?: string; replaceUserArticleId?: string },
     ): Promise<ArticleWithStatus> {
         const content = body.content?.trim();
         if (!content) {
@@ -1205,19 +1212,45 @@ export class ArticlesController {
         await this.rateLimitService.enforce(user.id, 'import', RATE_LIMITS.import);
         await this.rateLimitService.enforce(GLOBAL_RATE_LIMIT_KEY, 'import', GLOBAL_RATE_LIMITS.import);
 
-        const userArticle = await this.userArticlesService.create({
-            userId: user.id,
-            pastedContent: content,
-            pastedTitle: title || null,
-            sourceType: 'paste',
-            hasContent: true,
-            createdAt: new Date(),
-            updatedAt: new Date(),
-        });
+        let userArticle: UserArticle;
+        const replaceId = body.replaceUserArticleId?.trim();
+        if (replaceId) {
+            const existing = await this.userArticlesService.findById(replaceId);
+            if (!existing || existing.userId !== user.id) {
+                throw new NotFoundException('Saved link not found.');
+            }
+            let fallbackUrl = existing.originalUrl;
+            let fallbackTitle = existing.pastedTitle;
+            if (existing.articleId && (!fallbackUrl || !fallbackTitle)) {
+                const linkedArticle = await this.articlesService.findById(existing.articleId);
+                if (linkedArticle) {
+                    if (!fallbackUrl && linkedArticle.url) fallbackUrl = linkedArticle.url;
+                    if (!fallbackTitle && linkedArticle.title) fallbackTitle = linkedArticle.title;
+                }
+            }
+            existing.articleId = null as unknown as undefined;
+            existing.originalUrl = fallbackUrl;
+            existing.pastedContent = content;
+            existing.pastedTitle = title || fallbackTitle || null;
+            existing.sourceType = 'paste';
+            existing.hasContent = true;
+            existing.updatedAt = new Date();
+            userArticle = await this.userArticlesService.save(existing);
+        } else {
+            userArticle = await this.userArticlesService.create({
+                userId: user.id,
+                pastedContent: content,
+                pastedTitle: title || null,
+                sourceType: 'paste',
+                hasContent: true,
+                createdAt: new Date(),
+                updatedAt: new Date(),
+            });
+        }
 
         try {
             const embedding = await this.genAiService.generateEmbeddings(
-                `${title || ''}\n${content}`,
+                `${userArticle.pastedTitle || ''}\n${content}`,
                 { purpose: 'article_storage', contextId: `pasted-${userArticle.id}` },
             );
             if (embedding.length > 0) {
@@ -1242,6 +1275,7 @@ export class ArticlesController {
         @CurrentUser() currentUser: ClerkUserProfile,
         @UploadedFile() file: Express.Multer.File | undefined,
         @Body('title') rawTitle?: string,
+        @Body('replaceUserArticleId') rawReplaceUserArticleId?: string,
     ): Promise<ArticleWithStatus> {
         if (!file || !file.buffer?.length) {
             throw new BadRequestException('Please choose a PDF file to upload.');
@@ -1290,6 +1324,15 @@ export class ArticlesController {
             .trim();
         const title = (customTitle || filenameTitle || 'Untitled PDF').slice(0, MAX_PASTED_TITLE_LENGTH);
 
+        const replaceId = rawReplaceUserArticleId?.trim();
+        let existingToUpgrade: UserArticle | null = null;
+        if (replaceId) {
+            existingToUpgrade = await this.userArticlesService.findById(replaceId);
+            if (!existingToUpgrade || existingToUpgrade.userId !== user.id) {
+                throw new NotFoundException('Saved link not found.');
+            }
+        }
+
         const fileKey = await this.storageService.uploadPrivateFile(
             user.id,
             file.buffer,
@@ -1298,16 +1341,34 @@ export class ArticlesController {
             'pdfs',
         );
 
-        const userArticle = await this.userArticlesService.create({
-            userId: user.id,
-            pastedContent: normalizedContent,
-            pastedTitle: title,
-            sourceType: 'pdf',
-            fileKey,
-            hasContent: true,
-            createdAt: new Date(),
-            updatedAt: new Date(),
-        });
+        let userArticle: UserArticle;
+        if (existingToUpgrade) {
+            let fallbackUrl = existingToUpgrade.originalUrl;
+            if (existingToUpgrade.articleId && !fallbackUrl) {
+                const linkedArticle = await this.articlesService.findById(existingToUpgrade.articleId);
+                if (linkedArticle?.url) fallbackUrl = linkedArticle.url;
+            }
+            existingToUpgrade.articleId = null as unknown as undefined;
+            existingToUpgrade.originalUrl = fallbackUrl;
+            existingToUpgrade.pastedContent = normalizedContent;
+            existingToUpgrade.pastedTitle = title;
+            existingToUpgrade.sourceType = 'pdf';
+            existingToUpgrade.fileKey = fileKey;
+            existingToUpgrade.hasContent = true;
+            existingToUpgrade.updatedAt = new Date();
+            userArticle = await this.userArticlesService.save(existingToUpgrade);
+        } else {
+            userArticle = await this.userArticlesService.create({
+                userId: user.id,
+                pastedContent: normalizedContent,
+                pastedTitle: title,
+                sourceType: 'pdf',
+                fileKey,
+                hasContent: true,
+                createdAt: new Date(),
+                updatedAt: new Date(),
+            });
+        }
 
         try {
             const embedding = await this.genAiService.generateEmbeddings(
