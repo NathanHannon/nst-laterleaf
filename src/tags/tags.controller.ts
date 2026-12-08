@@ -3,6 +3,7 @@ import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
 import { UsersService } from '../users/users.service';
+import { isAiEnabled } from '../users/ai-access.util';
 import { ArticlesService } from '../articles/articles.service';
 import { UserArticlesService } from '../articles/user-articles.service';
 import { GenAiService } from '../genai/gen-ai.service';
@@ -36,8 +37,9 @@ export class TagsController {
         if (!user?.id) {
             throw new UnauthorizedException('User not found.');
         }
-
-        // 1. Verify ownership and get the article's embedding.
+        if (!isAiEnabled(user)) {
+            return [];
+        }
         const userArticle = await this.userArticlesService.findById(userArticleId);
         if (!userArticle || userArticle.userId !== user.id) {
             throw new NotFoundException('User article not found or permission denied.');
@@ -110,7 +112,9 @@ export class TagsController {
         // 3. Find or create the master tag.
         let tag = await this.tagsService.findByName(normalizedTagName);
         if (!tag) {
-            const embedding = await this.genAiService.generateEmbeddings(normalizedTagName);
+            const embedding = isAiEnabled(user)
+                ? await this.genAiService.generateEmbeddings(normalizedTagName)
+                : [];
             tag = await this.tagsService.create({ name: normalizedTagName });
             if (embedding && embedding.length > 0) {
                 await this.tagsService.saveEmbedding(tag.id, embedding);

@@ -30,6 +30,9 @@ interface AudioJobData {
 interface ChunkingJobData {
     articleId: string;
 }
+interface EmbeddingBackfillJobData {
+    userId: string;
+}
 
 /**
  * workers for the summary-pro, audio-generation, and article-chunking
@@ -87,6 +90,14 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
             { localConcurrency: 2, batchSize: 25, pollingIntervalSeconds: 1 },
             async (jobs: Job<ChunkingJobData>[]) => {
                 for (const job of jobs) await this.processChunkingJob(job.data);
+            },
+        );
+
+        await boss.work<EmbeddingBackfillJobData>(
+            'backfill-user-embeddings',
+            { localConcurrency: 1, pollingIntervalSeconds: 2 },
+            async (jobs: Job<EmbeddingBackfillJobData>[]) => {
+                for (const job of jobs) await this.processEmbeddingBackfillJob(job.data);
             },
         );
 
@@ -208,8 +219,67 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
         }
     }
 
+    private async processEmbeddingBackfillJob(data: EmbeddingBackfillJobData) {
+        const { userId } = data;
+        this.logger.log(`[Worker] Backfilling embeddings for user ${userId}`);
+        try {
+            const unindexedDocs = await this.userArticlesService.findUnindexedPastedForUser(userId, 100);
+            for (const doc of unindexedDocs) {
+                try {
+                    const text = `${doc.pastedTitle || ''}\n${doc.pastedContent.slice(0, 24_000)}`;
+                    const embedding = await this.genAiService.generateEmbeddings(text, {
+                        purpose: 'article_storage',
+                        contextId: `pasted-${doc.id}`,
+                    });
+                    if (embedding.length > 0) {
+                        await this.userArticlesService.savePastedEmbedding(doc.id, userId, embedding);
+                    }
+                } catch (err) {
+                    this.logger.warn(
+                        `[Worker] Failed to backfill embedding for document ${doc.id}: ${err instanceof Error ? err.message : err}`,
+                    );
+                }
+            }
+
+            const unindexedArticles = await this.userArticlesService.findUnindexedArticlesForUser(userId, 100);
+            for (const article of unindexedArticles) {
+                try {
+                    if (!article.hasEmbedding) {
+                        const text = `${article.title || ''}\n${article.content}`;
+                        const embedding = await this.genAiService.generateEmbeddings(text, {
+                            purpose: 'article_storage',
+                            contextId: article.id,
+                        });
+                        if (embedding.length > 0) {
+                            await this.articlesService.saveEmbedding(article.id, embedding);
+                        }
+                    }
+                    if (!article.hasChunks) {
+                        await this.jobQueueService.addChunkingJob({ articleId: article.id });
+                    }
+                } catch (err) {
+                    this.logger.warn(
+                        `[Worker] Failed to backfill embedding for article ${article.id}: ${err instanceof Error ? err.message : err}`,
+                    );
+                }
+            }
+
+            this.logger.log(
+                `[Worker] Backfill completed for user ${userId} (${unindexedDocs.length} docs, ${unindexedArticles.length} articles)`,
+            );
+        } catch (error) {
+            this.logger.error(`[Worker] Embedding backfill failed for user ${userId}:`, error);
+            throw error;
+        }
+    }
+
     async stop(): Promise<void> {
         const boss = this.jobQueueService.getBoss();
-        await Promise.all([boss.offWork('summary-pro'), boss.offWork('audio-generation'), boss.offWork('article-chunking')]);
+        await Promise.all([
+            boss.offWork('summary-pro'),
+            boss.offWork('audio-generation'),
+            boss.offWork('article-chunking'),
+            boss.offWork('backfill-user-embeddings'),
+        ]);
     }
 }

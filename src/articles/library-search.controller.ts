@@ -3,6 +3,7 @@ import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
 import { UsersService } from '../users/users.service';
+import { isAiEnabled } from '../users/ai-access.util';
 import { GenAiService } from '../genai/gen-ai.service';
 import { ArticlesService } from './articles.service';
 import { UserArticlesService } from './user-articles.service';
@@ -55,7 +56,7 @@ export class LibrarySearchController {
         if (!user?.id) return { results: [] };
 
         let results: LibrarySearchItem[];
-        if (mode === 'semantic') {
+        if (mode === 'semantic' && isAiEnabled(user)) {
             const queryEmbedding = await this.genAiService.generateEmbeddings(query, { purpose: 'search_query' });
             if (queryEmbedding.length === 0) return { results: [] };
 

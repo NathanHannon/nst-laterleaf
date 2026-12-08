@@ -1,4 +1,4 @@
-import { IsIn, IsOptional } from 'class-validator';
+import { IsBoolean, IsIn, IsOptional } from 'class-validator';
 
 const THEMES = [
     'default',
@@ -20,4 +20,8 @@ export class UpdatePreferencesDto {
     @IsOptional()
     @IsIn(THEMES)
     theme?: string;
+
+    @IsOptional()
+    @IsBoolean()
+    aiEnabled?: boolean;
 }

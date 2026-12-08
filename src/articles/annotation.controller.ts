@@ -16,6 +16,7 @@ import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
 import { UsersService } from '../users/users.service';
+import { assertAiEnabled } from '../users/ai-access.util';
 import { UserArticlesService } from './user-articles.service';
 import { ArticlesService } from './articles.service';
 import { GenerationService } from '../genai/generation.service';
@@ -182,6 +183,12 @@ export class AnnotationController {
         if (selection.length > 1500) {
             throw new BadRequestException('Please select 1,500 characters or fewer to explain.');
         }
+
+        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+        if (!user?.id) {
+            throw new UnauthorizedException('User not found.');
+        }
+        assertAiEnabled(user);
 
         const ua = await this.getUserArticle(currentUser, id);
         await this.rateLimitService.enforce(ua.userId, 'explain-selection', [

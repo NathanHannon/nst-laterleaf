@@ -147,6 +147,9 @@ export class UsersController {
     @Get('me/status')
     async getMyStatus(@CurrentUser() currentUser: ClerkUserProfile) {
         const user = await this.usersService.findByClerkId(currentUser.clerkId);
-        return { isPro: user?.isPro ?? false };
+        return {
+            isPro: user?.isPro ?? false,
+            aiEnabled: user?.aiEnabled ?? true,
+        };
     }
 }

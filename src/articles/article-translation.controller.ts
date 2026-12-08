@@ -3,6 +3,7 @@ import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
 import { UsersService } from '../users/users.service';
+import { assertAiEnabled } from '../users/ai-access.util';
 import { ArticlesService } from './articles.service';
 import { UserArticlesService } from './user-articles.service';
 import { GenAiService } from '../genai/gen-ai.service';
@@ -33,6 +34,7 @@ export class ArticleTranslationController {
         if (!dbUser?.id) {
             throw new UnauthorizedException('User not found.');
         }
+        assertAiEnabled(dbUser);
         await this.rateLimitService.enforce(dbUser.id, 'translate', [
             { limit: 5, windowSeconds: 60, label: '5 per minute' },
             { limit: 20, windowSeconds: 3600, label: '20 per hour' },

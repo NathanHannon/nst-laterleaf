@@ -18,6 +18,7 @@ import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
 import { UsersService } from '../users/users.service';
+import { assertAiEnabled } from '../users/ai-access.util';
 import { UserArticle } from '../articles/entities/user-article.entity';
 import { Article } from '../articles/entities/article.entity';
 import { GenerationService } from '../genai/generation.service';
@@ -121,6 +122,7 @@ export class PodcastFeedController {
         if (!user) {
             throw new NotFoundException('User not found.');
         }
+        assertAiEnabled(user);
         if (!this.hasProEntitlement(user, currentUser)) {
             throw new ForbiddenException('Personal Morning Briefing is a LaterLeaf Pro feature.');
         }

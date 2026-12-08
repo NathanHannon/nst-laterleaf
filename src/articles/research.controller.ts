@@ -12,6 +12,7 @@ import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
 import { UsersService } from '../users/users.service';
+import { assertAiEnabled } from '../users/ai-access.util';
 import { ArticlesService } from './articles.service';
 import { ArticleChunksService } from './article-chunks.service';
 import { UserArticlesService } from './user-articles.service';
@@ -104,6 +105,7 @@ export class ResearchController {
         if (!user?.id) {
             throw new NotFoundException('User profile not found.');
         }
+        assertAiEnabled(user);
 
         const publicMetadata = currentUser.publicMetadata || {};
         const hasProAccess = user.isPro || publicMetadata.role === 'admin';

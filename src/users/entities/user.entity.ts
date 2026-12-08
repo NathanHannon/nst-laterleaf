@@ -67,4 +67,7 @@ export class User {
 
     @Column({ name: 'mcp_token_hash', type: 'text', nullable: true, select: false })
     mcpTokenHash?: string | null;
+
+    @Column({ name: 'ai_enabled', default: true })
+    aiEnabled?: boolean;
 }

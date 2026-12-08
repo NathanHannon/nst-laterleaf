@@ -190,4 +190,84 @@ export class UserArticlesService {
             where: { userId, status: In(['read', 'archived']), lastReadAt: Between(start, end) },
         });
     }
+
+    async countUnindexedForUser(userId: string): Promise<{
+        unindexedArticles: number;
+        unindexedDocuments: number;
+        unindexedCount: number;
+    }> {
+        const [docResult, articleResult] = await Promise.all([
+            this.userArticlesRepository.query(
+                `SELECT COUNT(*)::int AS count
+                 FROM public.user_articles
+                 WHERE user_id = $1
+                   AND pasted_content IS NOT NULL
+                   AND pasted_embedding IS NULL`,
+                [userId],
+            ),
+            this.userArticlesRepository.query(
+                `SELECT COUNT(DISTINCT a.id)::int AS count
+                 FROM public.user_articles ua
+                 INNER JOIN public.articles a ON a.id = ua.article_id
+                 WHERE ua.user_id = $1
+                   AND a.content IS NOT NULL
+                   AND (
+                       a.embedding IS NULL
+                       OR NOT EXISTS (
+                           SELECT 1 FROM public.article_chunks ac WHERE ac.article_id = a.id
+                       )
+                   )`,
+                [userId],
+            ),
+        ]);
+
+        const unindexedDocuments = Number(docResult?.[0]?.count ?? 0);
+        const unindexedArticles = Number(articleResult?.[0]?.count ?? 0);
+        return {
+            unindexedArticles,
+            unindexedDocuments,
+            unindexedCount: unindexedArticles + unindexedDocuments,
+        };
+    }
+
+    async findUnindexedPastedForUser(
+        userId: string,
+        limit = 100,
+    ): Promise<Array<{ id: string; pastedTitle: string | null; pastedContent: string; sourceType: string | null }>> {
+        return this.userArticlesRepository.query(
+            `SELECT id, pasted_title AS "pastedTitle", pasted_content AS "pastedContent", source_type AS "sourceType"
+             FROM public.user_articles
+             WHERE user_id = $1
+               AND pasted_content IS NOT NULL
+               AND pasted_embedding IS NULL
+             ORDER BY created_at DESC
+             LIMIT $2`,
+            [userId, limit],
+        );
+    }
+
+    async findUnindexedArticlesForUser(
+        userId: string,
+        limit = 100,
+    ): Promise<Array<{ id: string; title: string | null; content: string; hasEmbedding: boolean; hasChunks: boolean }>> {
+        return this.userArticlesRepository.query(
+            `SELECT DISTINCT a.id,
+                    a.title,
+                    a.content,
+                    (a.embedding IS NOT NULL) AS "hasEmbedding",
+                    EXISTS (SELECT 1 FROM public.article_chunks ac WHERE ac.article_id = a.id) AS "hasChunks"
+             FROM public.user_articles ua
+             INNER JOIN public.articles a ON a.id = ua.article_id
+             WHERE ua.user_id = $1
+               AND a.content IS NOT NULL
+               AND (
+                   a.embedding IS NULL
+                   OR NOT EXISTS (
+                       SELECT 1 FROM public.article_chunks ac WHERE ac.article_id = a.id
+                   )
+               )
+             LIMIT $2`,
+            [userId, limit],
+        );
+    }
 }

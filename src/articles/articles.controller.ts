@@ -30,6 +30,7 @@ import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
 import { UsersService } from '../users/users.service';
+import { assertAiEnabled, isAiEnabled } from '../users/ai-access.util';
 import { User } from '../users/entities/user.entity';
 import { ArticlesService } from './articles.service';
 import { UserArticlesService } from './user-articles.service';
@@ -799,15 +800,18 @@ export class ArticlesController {
                     throw new Error(errorMessage);
                 }
 
-                console.log('🔍 [DEDUP] Generating embedding to check for duplicate content...');
-                const contentEmbedding = await this.genAiService.generateEmbeddings(extractedData.content, {
-                    purpose: 'article_storage',
-                    contextId: url,
-                });
-
+                let contentEmbedding: number[] | null = null;
                 let duplicateArticle: Article | null = null;
-                if (contentEmbedding && contentEmbedding.length > 0) {
-                    duplicateArticle = await this.articlesService.findDuplicateByEmbedding(contentEmbedding, 0.01);
+                if (isAiEnabled(user)) {
+                    console.log('🔍 [DEDUP] Generating embedding to check for duplicate content...');
+                    contentEmbedding = await this.genAiService.generateEmbeddings(extractedData.content, {
+                        purpose: 'article_storage',
+                        contextId: url,
+                    });
+
+                    if (contentEmbedding && contentEmbedding.length > 0) {
+                        duplicateArticle = await this.articlesService.findDuplicateByEmbedding(contentEmbedding, 0.01);
+                    }
                 }
 
                 if (duplicateArticle) {
@@ -841,9 +845,11 @@ export class ArticlesController {
                         hasContent = false;
                     }
 
-                    this.chunkAndSaveArticle(article).catch((err) =>
-                        console.error(`Error chunking article ${article!.id}:`, err),
-                    );
+                    if (isAiEnabled(user)) {
+                        this.chunkAndSaveArticle(article).catch((err) =>
+                            console.error(`Error chunking article ${article!.id}:`, err),
+                        );
+                    }
                 }
 
                 if (article.id) {
@@ -1072,7 +1078,7 @@ export class ArticlesController {
                     article.content = payload.content;
                     article.contentHtml = payload.contentHtml;
 
-                    if (article.id && article.content) {
+                    if (article.id && article.content && isAiEnabled(user)) {
                         await this.chunkAndSaveArticle(article);
 
                         this.genAiService
@@ -1121,7 +1127,7 @@ export class ArticlesController {
                 updatedAt: new Date(),
             });
 
-            if (article.id && hasContent && article.content) {
+            if (article.id && hasContent && article.content && isAiEnabled(user)) {
                 const articleId = article.id;
 
                 this.chunkAndSaveArticle(article).catch((err) => console.error(`Error chunking article ${articleId}:`, err));
@@ -1194,7 +1200,7 @@ export class ArticlesController {
     @TurnstileAction('article-import')
     async savePastedText(
         @CurrentUser() currentUser: ClerkUserProfile,
-        @Body() body: { content?: string; title?: string; replaceUserArticleId?: string },
+        @Body() body: { content?: string; title?: string; replaceUserArticleId?: string; indexForAi?: boolean },
     ): Promise<ArticleWithStatus> {
         const content = body.content?.trim();
         if (!content) {
@@ -1248,16 +1254,18 @@ export class ArticlesController {
             });
         }
 
-        try {
-            const embedding = await this.genAiService.generateEmbeddings(
-                `${userArticle.pastedTitle || ''}\n${content}`,
-                { purpose: 'article_storage', contextId: `pasted-${userArticle.id}` },
-            );
-            if (embedding.length > 0) {
-                await this.userArticlesService.savePastedEmbedding(userArticle.id, user.id, embedding);
+        if (isAiEnabled(user) && body.indexForAi !== false) {
+            try {
+                const embedding = await this.genAiService.generateEmbeddings(
+                    `${userArticle.pastedTitle || ''}\n${content}`,
+                    { purpose: 'article_storage', contextId: `pasted-${userArticle.id}` },
+                );
+                if (embedding.length > 0) {
+                    await this.userArticlesService.savePastedEmbedding(userArticle.id, user.id, embedding);
+                }
+            } catch (error) {
+                this.logger.warn(`Pasted text was saved without an embedding: ${error instanceof Error ? error.message : error}`);
             }
-        } catch (error) {
-            this.logger.warn(`Pasted text was saved without an embedding: ${error instanceof Error ? error.message : error}`);
         }
 
         return this.toPastedTextEntry(userArticle);
@@ -1276,6 +1284,7 @@ export class ArticlesController {
         @UploadedFile() file: Express.Multer.File | undefined,
         @Body('title') rawTitle?: string,
         @Body('replaceUserArticleId') rawReplaceUserArticleId?: string,
+        @Body('indexForAi') rawIndexForAi?: string,
     ): Promise<ArticleWithStatus> {
         if (!file || !file.buffer?.length) {
             throw new BadRequestException('Please choose a PDF file to upload.');
@@ -1370,16 +1379,19 @@ export class ArticlesController {
             });
         }
 
-        try {
-            const embedding = await this.genAiService.generateEmbeddings(
-                `${title}\n${normalizedContent.slice(0, 24_000)}`,
-                { purpose: 'article_storage', contextId: `pasted-${userArticle.id}` },
-            );
-            if (embedding.length > 0) {
-                await this.userArticlesService.savePastedEmbedding(userArticle.id, user.id, embedding);
+        const shouldIndexPdf = isAiEnabled(user) && rawIndexForAi !== 'false';
+        if (shouldIndexPdf) {
+            try {
+                const embedding = await this.genAiService.generateEmbeddings(
+                    `${title}\n${normalizedContent.slice(0, 24_000)}`,
+                    { purpose: 'article_storage', contextId: `pasted-${userArticle.id}` },
+                );
+                if (embedding.length > 0) {
+                    await this.userArticlesService.savePastedEmbedding(userArticle.id, user.id, embedding);
+                }
+            } catch (error) {
+                this.logger.warn(`PDF was saved without an embedding: ${error instanceof Error ? error.message : error}`);
             }
-        } catch (error) {
-            this.logger.warn(`PDF was saved without an embedding: ${error instanceof Error ? error.message : error}`);
         }
 
         return this.toPastedTextEntry(userArticle);
@@ -1674,6 +1686,7 @@ export class ArticlesController {
         } | null;
     }> {
         const { user, hasProAccess, metadata } = await this.getAuthContext(currentUser);
+        assertAiEnabled(user);
         const providerOverride = this.resolveProviderPreference(currentUser, hasProAccess, provider);
         const forceRegenerate = force === 'true';
 
@@ -1795,6 +1808,7 @@ export class ArticlesController {
         @Query('speed') speed?: string,
     ): Promise<void> {
         const { user, hasProAccess } = await this.getAuthContext(currentUser);
+        assertAiEnabled(user);
         const parsedSpeed = speed ? parseFloat(speed) : undefined;
 
         if (id.startsWith('url-only-')) {
@@ -1910,6 +1924,7 @@ export class ArticlesController {
         @Query('speed') speed?: string,
     ): Promise<void> {
         const { user, hasProAccess } = await this.getAuthContext(currentUser);
+        assertAiEnabled(user);
         const parsedSpeed = speed ? parseFloat(speed) : undefined;
 
         if (id.startsWith('url-only-')) {
@@ -1958,6 +1973,7 @@ export class ArticlesController {
         @Query('force') force?: string,
     ): Promise<{ audioUrl: string }> {
         const { user, hasProAccess } = await this.getAuthContext(currentUser);
+        assertAiEnabled(user);
         const forceRegenerate = force === 'true';
 
         if (!hasProAccess) {

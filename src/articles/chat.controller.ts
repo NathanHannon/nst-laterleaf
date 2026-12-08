@@ -14,6 +14,7 @@ import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
 import { UsersService } from '../users/users.service';
+import { assertAiEnabled } from '../users/ai-access.util';
 import { User } from '../users/entities/user.entity';
 import { ArticlesService } from './articles.service';
 import { UserArticlesService } from './user-articles.service';
@@ -78,6 +79,7 @@ export class ChatController {
         @CurrentUser() currentUser: ClerkUserProfile,
     ): Promise<{ response: string; chatHistory: ChatMessage[] }> {
         const { user, hasProAccess } = await this.getAuthenticatedUser(currentUser);
+        assertAiEnabled(user);
 
         if (!hasProAccess) {
             throw new ForbiddenException('Chat with article is a Pro feature. Please upgrade to access it.');

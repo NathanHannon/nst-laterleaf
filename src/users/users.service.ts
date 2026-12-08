@@ -68,6 +68,9 @@ export class UsersService {
         const updateData: Partial<User> = {};
         if (dto.appearance) updateData.preferredAppearance = dto.appearance;
         if (dto.theme) updateData.preferredTheme = dto.theme;
+        if (typeof dto.aiEnabled === 'boolean') updateData.aiEnabled = dto.aiEnabled;
+
+        if (Object.keys(updateData).length === 0) return;
 
         await this.usersRepository.update({ clerkId }, updateData);
     }

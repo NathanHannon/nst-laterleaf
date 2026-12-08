@@ -99,6 +99,12 @@ export class JobQueueService implements OnModuleInit, OnModuleDestroy {
                 retryBackoff: true,
                 expireInSeconds: 300,
             }),
+            this.boss.createQueue('backfill-user-embeddings', {
+                retryLimit: 2,
+                retryDelay: 5,
+                retryBackoff: true,
+                expireInSeconds: 600,
+            }),
         ]);
 
         this.logger.log('pg-boss started.');
@@ -157,6 +163,19 @@ export class JobQueueService implements OnModuleInit, OnModuleDestroy {
     async addChunkingJob(data: { articleId: string }) {
         this.logger.log(`[Queue] Adding job to article-chunking for article ${data.articleId}`);
         await this.boss.send('article-chunking', data, { priority: 1 });
+    }
+
+    /**
+     * Enqueues a deduplicated backfill job to index un-embedded articles and
+     * pasted/PDF documents for a user who opted back into AI.
+     */
+    async addEmbeddingBackfillJob(data: { userId: string }): Promise<boolean> {
+        this.logger.log(`[Queue] Adding job to backfill-user-embeddings for user ${data.userId}`);
+        const jobId = await this.boss.send('backfill-user-embeddings', data, {
+            priority: 1,
+            singletonKey: data.userId,
+        });
+        return Boolean(jobId);
     }
 
     /**

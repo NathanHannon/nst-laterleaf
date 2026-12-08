@@ -3,6 +3,7 @@ import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
 import { UsersService } from '../users/users.service';
+import { isAiEnabled } from '../users/ai-access.util';
 import { ArticlesService } from '../articles/articles.service';
 import { GenAiService } from '../genai/gen-ai.service';
 import { CollectionsService } from './collections.service';
@@ -35,6 +36,9 @@ export class CollectionSuggestionController {
         const user = await this.usersService.findByClerkId(currentUser.clerkId);
         if (!user?.id) {
             throw new ForbiddenException('USER_NOT_FOUND');
+        }
+        if (!isAiEnabled(user)) {
+            return [];
         }
 
         let title = request.title;
