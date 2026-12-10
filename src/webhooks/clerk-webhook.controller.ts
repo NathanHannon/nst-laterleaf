@@ -63,7 +63,11 @@ export class ClerkWebhookController {
     }
 
     private getClerkBillingUserId(item: ClerkBillingSubscriptionItem): string | undefined {
-        return item.payer?.user_id ?? item.payerId ?? item.payer_id;
+        if (item.payer?.user_id) {
+            return item.payer.user_id;
+        }
+        const fallbackId = item.payerId ?? item.payer_id;
+        return fallbackId?.startsWith('user_') ? fallbackId : undefined;
     }
 
     private isConfiguredProPlan(item: ClerkBillingSubscriptionItem): boolean {
@@ -116,7 +120,9 @@ export class ClerkWebhookController {
     private getPeriodEndDate(item: ClerkBillingSubscriptionItem): Date | undefined {
         const periodEnd = item.periodEnd ?? item.period_end;
         if (!periodEnd) return undefined;
-        return new Date(periodEnd);
+        const timestampMs = periodEnd < 1e12 ? periodEnd * 1000 : periodEnd;
+        const date = new Date(timestampMs);
+        return Number.isNaN(date.getTime()) ? undefined : date;
     }
 
     private shouldGrantProAccess(status: SubscriptionStatus, expirationDate?: Date): boolean {
@@ -150,10 +156,21 @@ export class ClerkWebhookController {
         const subscriptionExpiration = this.getPeriodEndDate(item);
         const isPro = this.shouldGrantProAccess(subscriptionStatus, subscriptionExpiration);
 
-        await this.usersService.updateAll(
+        const { count } = await this.usersService.updateAll(
             { isPro, subscriptionStatus, subscriptionExpiration },
             { clerkId: clerkUserId },
         );
+
+        if (count === 0) {
+            console.warn('Clerk billing webhook matched 0 local users; subscription status not updated.', {
+                eventType,
+                clerkUserId,
+                subscriptionStatus,
+                subscriptionExpiration: subscriptionExpiration?.toISOString(),
+                isPro,
+            });
+            return;
+        }
 
         console.log('Synced Clerk billing subscription item.', {
             eventType,
@@ -161,6 +178,7 @@ export class ClerkWebhookController {
             subscriptionStatus,
             subscriptionExpiration: subscriptionExpiration?.toISOString(),
             isPro,
+            updatedRows: count,
             planId: item.planId ?? item.plan_id ?? item.plan?.id,
             planSlug: item.plan?.slug,
         });
@@ -274,6 +292,7 @@ export class ClerkWebhookController {
                 case 'subscriptionItem.updated':
                 case 'subscriptionItem.canceled':
                 case 'subscriptionItem.ended':
+                case 'subscriptionItem.expired':
                 case 'subscriptionItem.pastDue':
                 case 'subscriptionItem.upcoming':
                 case 'subscriptionItem.abandoned':

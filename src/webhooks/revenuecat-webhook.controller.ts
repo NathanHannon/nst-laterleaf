@@ -5,6 +5,7 @@ import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
 import { UsersService } from '../users/users.service';
+import type { SubscriptionStatus } from '../users/entities/user.entity';
 
 interface RevenueCatEvent {
     environment: 'SANDBOX' | 'PRODUCTION';
@@ -29,8 +30,14 @@ export class RevenuecatWebhookController {
     private readonly rcApiSecret: string;
 
     constructor(private readonly usersService: UsersService) {
-        this.expectedAuthHeader = process.env.REVENUECAT_WEBHOOK_AUTH_HEADER ?? '';
-        this.rcApiSecret = process.env.REVENUECAT_SECRET_API_KEY ?? '';
+        this.expectedAuthHeader =
+            process.env.REVENUECAT_WEBHOOK_AUTH_HEADER ??
+            process.env.REVENUECAT_WEBHOOK_AUTH ??
+            '';
+        this.rcApiSecret =
+            process.env.REVENUECAT_SECRET_API_KEY ??
+            process.env.REVENUECAT_API_KEY ??
+            '';
         if (!this.expectedAuthHeader || !this.rcApiSecret) {
             this.logger.warn('RevenueCat secrets are not set; RevenueCat webhook and portal endpoints are disabled.');
         }
@@ -100,15 +107,35 @@ export class RevenuecatWebhookController {
             console.log(`[3/5] \u2705 Successfully processed subscriber info.`);
 
             const proEntitlementId = process.env.REVENUECAT_PRO_ENTITLEMENT_ID ?? 'pro_access';
-            const proEntitlement = subscriber.entitlements[proEntitlementId];
+            const proEntitlement = subscriber.entitlements?.[proEntitlementId];
 
-            const hasProAccess =
+            const subscriptionExpiration = proEntitlement?.expires_date
+                ? new Date(proEntitlement.expires_date)
+                : undefined;
+            const hasProAccess = Boolean(
                 proEntitlement &&
-                (proEntitlement.expires_date === null || new Date(proEntitlement.expires_date) > new Date());
+                (proEntitlement.expires_date === null ||
+                    (subscriptionExpiration && subscriptionExpiration.getTime() > Date.now())),
+            );
+            const isCanceled = Boolean(proEntitlement?.unsubscribe_detected_at);
+            const subscriptionStatus: SubscriptionStatus = hasProAccess
+                ? isCanceled
+                    ? 'canceled'
+                    : 'active'
+                : 'inactive';
 
-            console.log(`[4/5] \uD83D\uDCDD Updating user in database. isPro status: ${hasProAccess}`);
-            await this.usersService.updateAll({ isPro: hasProAccess }, { clerkId });
-            console.log(`[4/5] \u2705 Database updated for user: ${clerkId}`);
+            console.log(
+                `[4/5] \uD83D\uDCDD Updating user in database. isPro: ${hasProAccess}, status: ${subscriptionStatus}`,
+            );
+            const { count } = await this.usersService.updateAll(
+                { isPro: hasProAccess, subscriptionStatus, subscriptionExpiration },
+                { clerkId },
+            );
+            if (count === 0) {
+                this.logger.warn(`RevenueCat webhook matched 0 local users for clerkId '${clerkId}'.`);
+            } else {
+                console.log(`[4/5] \u2705 Database updated for user: ${clerkId}`);
+            }
 
             const duration = Date.now() - startTime;
             console.log(`[5/5] \u2705 Webhook processed successfully in ${duration}ms.`);
