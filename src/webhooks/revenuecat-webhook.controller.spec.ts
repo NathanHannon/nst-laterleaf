@@ -12,7 +12,7 @@ describe('RevenuecatWebhookController', () => {
             REVENUECAT_WEBHOOK_AUTH: 'Bearer test-secret',
             REVENUECAT_API_KEY: 'sk_test_rc_v2',
             REVENUECAT_PROJECT_ID: 'proj_test_123',
-            REVENUECAT_PRO_ENTITLEMENT_ID: 'pro_access',
+            REVENUECAT_PRO_ENTITLEMENT_ID: 'pro',
         };
         delete process.env.REVENUECAT_WEBHOOK_AUTH_HEADER;
         delete process.env.REVENUECAT_SECRET_API_KEY;
@@ -41,7 +41,7 @@ describe('RevenuecatWebhookController', () => {
                     type: 'INITIAL_PURCHASE',
                     subscriber: {
                         entitlements: {
-                            pro_access: {
+                            pro: {
                                 expires_date: futureIso,
                                 product_identifier: 'laterleaf_pro_monthly',
                             },
@@ -80,7 +80,7 @@ describe('RevenuecatWebhookController', () => {
                     type: 'RENEWAL',
                     subscriber: {
                         entitlements: {
-                            pro_access: {
+                            pro: {
                                 expires_date: futureIso,
                                 unsubscribe_detected_at: null,
                             },
@@ -111,7 +111,7 @@ describe('RevenuecatWebhookController', () => {
                     ok: true,
                     status: 200,
                     json: async () => ({
-                        items: [{ id: 'entl_pro_123', lookup_key: 'pro_access' }],
+                        items: [{ id: 'entl_pro_123', lookup_key: 'pro' }],
                     }),
                 } as Response;
             }

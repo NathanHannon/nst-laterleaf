@@ -145,7 +145,7 @@ export class RevenuecatWebhookController {
     }
 
     private async resolveV2ProEntitlementInternalId(projectId: string): Promise<string> {
-        const configuredKey = (process.env.REVENUECAT_PRO_ENTITLEMENT_ID ?? 'pro_access').trim();
+        const configuredKey = (process.env.REVENUECAT_PRO_ENTITLEMENT_ID ?? 'pro').trim();
         if (configuredKey.startsWith('entl')) {
             return configuredKey;
         }
@@ -180,7 +180,7 @@ export class RevenuecatWebhookController {
     }
 
     private computeStateFromV1Subscriber(subscriber: RevenueCatV1Subscriber): ComputedSubscriptionState {
-        const proEntitlementId = process.env.REVENUECAT_PRO_ENTITLEMENT_ID ?? 'pro_access';
+        const proEntitlementId = process.env.REVENUECAT_PRO_ENTITLEMENT_ID ?? 'pro';
         const proEntitlement = subscriber.entitlements?.[proEntitlementId];
         const productId = proEntitlement?.product_identifier;
         const underlyingSubscription = productId
