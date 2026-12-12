@@ -51,7 +51,7 @@ export class CollectionsService {
     }
 
     /**
-     * Bulk-deletes all of a user's Collections. Used by the Clerk
+     * Bulk-deletes all of a user's Collections. Used by the WorkOS
      * `user.deleted` webhook handler's cascade cleanup.
      */
     async deleteAllForUser(userId: string): Promise<number> {

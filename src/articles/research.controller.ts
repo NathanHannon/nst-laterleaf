@@ -8,9 +8,10 @@ import {
     UnprocessableEntityException,
     UseGuards,
 } from '@nestjs/common';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
+import { hasProOrAdminAccess } from '../auth/auth.utils';
 import { UsersService } from '../users/users.service';
 import { assertAiEnabled } from '../users/ai-access.util';
 import { ArticlesService } from './articles.service';
@@ -35,7 +36,7 @@ const RESEARCH_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
 /**
  */
-@UseGuards(ClerkAuthGuard)
+@UseGuards(AppAuthGuard)
 @Controller('articles')
 export class ResearchController {
     private readonly reportCache = new Map<string, CachedResearchEntry>();
@@ -99,16 +100,15 @@ export class ResearchController {
     @Post('research')
     async researchArticles(
         @Body() body: { query: string; limit?: number; force?: boolean },
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
     ): Promise<ResearchResponse> {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user?.id) {
             throw new NotFoundException('User profile not found.');
         }
         assertAiEnabled(user);
 
-        const publicMetadata = currentUser.publicMetadata || {};
-        const hasProAccess = user.isPro || publicMetadata.role === 'admin';
+        const hasProAccess = hasProOrAdminAccess(user.isPro, currentUser);
         if (!hasProAccess) {
             throw new ForbiddenException('Research is available to Pro subscribers only.');
         }

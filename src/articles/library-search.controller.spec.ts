@@ -1,10 +1,10 @@
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
 import { LibrarySearchController } from './library-search.controller';
 
 describe('LibrarySearchController', () => {
     it('returns semantic article and pasted-text results for the authenticated user', async () => {
         const usersService = {
-            findByClerkId: jest.fn().mockResolvedValue({ id: 'user-a' }),
+            findByAuthId: jest.fn().mockResolvedValue({ id: 'user-a' }),
         };
         const articlesService = {
             semanticSearch: jest.fn().mockResolvedValue([{
@@ -30,7 +30,7 @@ describe('LibrarySearchController', () => {
             genAiService as never,
         );
 
-        const result = await controller.search('AI', 'semantic', { clerkId: 'clerk-a' } as ClerkUserProfile);
+        const result = await controller.search('AI', 'semantic', { authId: 'user-a' } as AuthUserProfile);
 
         expect(articlesService.semanticSearch).toHaveBeenCalledWith([0.1, 0.2], 'user-a', 20);
         expect(userArticlesService.semanticSearchPasted).toHaveBeenCalledWith([0.1, 0.2], 'user-a', 20);
@@ -49,7 +49,7 @@ describe('LibrarySearchController', () => {
     });
 
     it('returns keyword matches from the authenticated user’s library', async () => {
-        const usersService = { findByClerkId: jest.fn().mockResolvedValue({ id: 'user-a' }) };
+        const usersService = { findByAuthId: jest.fn().mockResolvedValue({ id: 'user-a' }) };
         const articlesService = {
             keywordSearch: jest.fn().mockResolvedValue([{
                 id: 'article-a', title: 'AI trends', siteName: 'Example News', summary: 'Saved summary',
@@ -70,7 +70,7 @@ describe('LibrarySearchController', () => {
             {} as never,
         );
 
-        const result = await controller.search('AI', 'keyword', { clerkId: 'clerk-a' } as ClerkUserProfile);
+        const result = await controller.search('AI', 'keyword', { authId: 'user-a' } as AuthUserProfile);
 
         expect(articlesService.keywordSearch).toHaveBeenCalledWith('AI', 'user-a');
         expect(userArticlesService.keywordSearchPasted).toHaveBeenCalledWith('AI', 'user-a');

@@ -1,12 +1,12 @@
 import { createParamDecorator, ExecutionContext } from '@nestjs/common';
-import { ClerkUserProfile } from '../interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../interfaces/auth-user-profile.interface';
 
 /**
- * Equivalent to `@inject(SecurityBindings.USER)` in lb-laterleaf.
- * Usage: `getCurrentUser(@CurrentUser() user: ClerkUserProfile)`
+ * Extracts the authenticated user profile attached by WorkosStrategy or AppAuthGuard.
+ * Usage: `getCurrentUser(@CurrentUser() user: AuthUserProfile)`
  */
 export const CurrentUser = createParamDecorator(
-    (_data: unknown, ctx: ExecutionContext): ClerkUserProfile => {
+    (_data: unknown, ctx: ExecutionContext): AuthUserProfile => {
         const request = ctx.switchToHttp().getRequest();
         return request.user;
     },

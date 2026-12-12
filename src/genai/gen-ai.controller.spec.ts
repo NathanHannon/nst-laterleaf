@@ -1,16 +1,16 @@
 import { ForbiddenException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
 import type { UsersService } from '../users/users.service';
 import type { GenAiService } from './gen-ai.service';
 import { GenAiController } from './gen-ai.controller';
 import type { GenerationService } from './generation.service';
 
 describe('GenAiController provider authorization', () => {
-    const nonAdmin: ClerkUserProfile = {
+    const nonAdmin: AuthUserProfile = {
         id: 'user_123',
-        clerkId: 'user_123',
-        publicMetadata: { role: 'user' },
+        authId: 'user_123',
+        role: 'user',
         rawToken: {},
     };
 

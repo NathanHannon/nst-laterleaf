@@ -9,7 +9,7 @@ jest.mock('pg-boss', () => ({
 
 import { HttpException, HttpStatus } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
 import type { ContentExtractionService } from '../content-extraction/content-extraction.service';
 import type { MetadataScrapingService } from '../content-extraction/metadata-scraping.service';
 import type { ContentModerationService } from '../content-moderation/content-moderation.service';
@@ -45,21 +45,21 @@ describe('LLM burst rate limits (no bill)', () => {
         return service;
     }
 
-    const clerkUser: ClerkUserProfile = {
-        id: 'clerk_123',
-        clerkId: 'clerk_123',
-        publicMetadata: { role: 'user' },
+    const authUser: AuthUserProfile = {
+        id: 'user_123',
+        authId: 'user_123',
+        role: 'user',
         rawToken: {},
     };
-    const proClerkUser: ClerkUserProfile = {
-        id: 'clerk_pro',
-        clerkId: 'clerk_pro',
-        publicMetadata: { role: 'user' },
+    const proAuthUser: AuthUserProfile = {
+        id: 'user_pro',
+        authId: 'user_pro',
+        role: 'user',
         rawToken: {},
     };
     const dbUser = {
         id: 'db-user-id',
-        clerkId: 'clerk_123',
+        authId: 'user_123',
         isPro: false,
         basicCreditsUsed: 0,
         proCreditsUsed: 0,
@@ -68,7 +68,7 @@ describe('LLM burst rate limits (no bill)', () => {
         updatedAt: new Date(),
         subscriptionStatus: 'inactive' as const,
     } as any;
-    const proDbUser = { ...dbUser, id: 'db-pro-id', clerkId: 'clerk_pro', isPro: true };
+    const proDbUser = { ...dbUser, id: 'db-pro-id', authId: 'user_pro', isPro: true };
 
     const article = {
         id: 'article-id',
@@ -111,8 +111,8 @@ describe('LLM burst rate limits (no bill)', () => {
             ...overrides.genAi,
         } as unknown as GenAiService;
         const usersService = {
-            findByClerkId: jest.fn().mockImplementation(async (clerkId: string) => {
-                if (clerkId === proClerkUser.clerkId) return proDbUser;
+            findByAuthId: jest.fn().mockImplementation(async (authId: string) => {
+                if (authId === proAuthUser.authId) return proDbUser;
                 return dbUser;
             }),
             save: jest.fn().mockImplementation(async (u: any) => u),
@@ -201,7 +201,7 @@ describe('LLM burst rate limits (no bill)', () => {
                 },
             });
 
-            const result = await controller.summarizeArticle(clerkUser, 'pasted-pasted-entry-id', undefined, undefined, 'en');
+            const result = await controller.summarizeArticle(authUser, 'pasted-pasted-entry-id', undefined, undefined, 'en');
 
             expect(result.status).toBe('completed');
             expect(genAi.generateSummary).toHaveBeenCalledWith(pastedText, false, undefined, 'en', undefined);
@@ -225,7 +225,7 @@ describe('LLM burst rate limits (no bill)', () => {
                 },
             });
 
-            const result = await controller.summarizeArticle(proClerkUser, 'pasted-pasted-entry-id', undefined, undefined, 'en');
+            const result = await controller.summarizeArticle(proAuthUser, 'pasted-pasted-entry-id', undefined, undefined, 'en');
 
             expect(result.status).toBe('completed');
             expect(genAi.generateSummary).toHaveBeenCalledWith(pastedText, false, undefined, 'en', undefined);
@@ -234,7 +234,7 @@ describe('LLM burst rate limits (no bill)', () => {
 
         it('allows within 5/min, 30/hr, 100/day and calls LLM', async () => {
             const { controller, rateLimitService, genAi } = makeArticlesController();
-            const result = await controller.summarizeArticle(clerkUser, article.id, 'true', 'true', 'en');
+            const result = await controller.summarizeArticle(authUser, article.id, 'true', 'true', 'en');
             expect(result.status).toBe('completed');
             expect(rateLimitService.checkRateLimit).toHaveBeenCalledTimes(4);
             expect(rateLimitService.checkRateLimit).toHaveBeenNthCalledWith(1, dbUser.id, 'summary-basic:60s', 5, 60);
@@ -248,7 +248,7 @@ describe('LLM burst rate limits (no bill)', () => {
             const genAi = { generateSummary: jest.fn(), generateEmbeddings: jest.fn().mockResolvedValue([0.1]) } as unknown as GenAiService;
             const { controller } = makeArticlesController({ rateLimit: { checkRateLimit } as any, genAi });
             try {
-                await controller.summarizeArticle(clerkUser, article.id, 'true');
+                await controller.summarizeArticle(authUser, article.id, 'true');
                 fail('should have thrown 429');
             } catch (e) {
                 expect((e as HttpException).getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
@@ -265,7 +265,7 @@ describe('LLM burst rate limits (no bill)', () => {
                 .mockResolvedValueOnce({ allowed: true, remaining: 4, resetIn: 10 })
                 .mockResolvedValueOnce({ allowed: false, remaining: 0, resetIn: 120 });
             const { controller, genAi } = makeArticlesController({ rateLimit: { checkRateLimit } as any });
-            await expect(controller.summarizeArticle(clerkUser, article.id, 'true')).rejects.toMatchObject({
+            await expect(controller.summarizeArticle(authUser, article.id, 'true')).rejects.toMatchObject({
                 status: HttpStatus.TOO_MANY_REQUESTS,
             });
             expect((genAi as any).generateSummary).not.toHaveBeenCalled();
@@ -278,7 +278,7 @@ describe('LLM burst rate limits (no bill)', () => {
                 .mockResolvedValueOnce({ allowed: true, remaining: 10, resetIn: 100 })
                 .mockResolvedValueOnce({ allowed: false, remaining: 0, resetIn: 3600 });
             const { controller } = makeArticlesController({ rateLimit: { checkRateLimit } as any });
-            await expect(controller.summarizeArticle(clerkUser, article.id, 'true')).rejects.toThrow(HttpException);
+            await expect(controller.summarizeArticle(authUser, article.id, 'true')).rejects.toThrow(HttpException);
         });
 
         it('cached hit (no force, same language) bypasses rate limiter and LLM', async () => {
@@ -296,7 +296,7 @@ describe('LLM burst rate limits (no bill)', () => {
                     }),
                 } as any,
             });
-            const result = await controller.summarizeArticle(clerkUser, article.id, undefined, undefined, 'en');
+            const result = await controller.summarizeArticle(authUser, article.id, undefined, undefined, 'en');
             expect(result.summary).toBe('cached summary');
             expect(checkRateLimit).not.toHaveBeenCalled();
             expect(genAi.generateSummary).not.toHaveBeenCalled();
@@ -315,7 +315,7 @@ describe('LLM burst rate limits (no bill)', () => {
                     }),
                 } as any,
             });
-            await expect(controller.summarizeArticle(clerkUser, article.id, 'true')).rejects.toMatchObject({
+            await expect(controller.summarizeArticle(authUser, article.id, 'true')).rejects.toMatchObject({
                 status: HttpStatus.TOO_MANY_REQUESTS,
             });
         });
@@ -323,7 +323,7 @@ describe('LLM burst rate limits (no bill)', () => {
         it('fail-open when rate limiter table not ready (throws non-HttpException)', async () => {
             const checkRateLimit = jest.fn().mockRejectedValue(new Error('relation "rate_limits" does not exist'));
             const { controller, genAi } = makeArticlesController({ rateLimit: { checkRateLimit } as any });
-            const result = await controller.summarizeArticle(clerkUser, article.id, 'true');
+            const result = await controller.summarizeArticle(authUser, article.id, 'true');
             expect(result.status).toBe('completed');
             expect(genAi.generateSummary).toHaveBeenCalled();
         });
@@ -336,11 +336,11 @@ describe('LLM burst rate limits (no bill)', () => {
                 rateLimit: { checkRateLimit } as any,
                 jobQueue: { addSummaryJob: jest.fn().mockResolvedValue(undefined) } as any,
                 users: {
-                    findByClerkId: jest.fn().mockResolvedValue(proDbUser),
+                    findByAuthId: jest.fn().mockResolvedValue(proDbUser),
                     save: jest.fn().mockImplementation(async (u: any) => u),
                 } as any,
             });
-            const result = await controller.summarizeArticle(proClerkUser, article.id, 'true');
+            const result = await controller.summarizeArticle(proAuthUser, article.id, 'true');
             expect(result.status).toBe('pending');
             expect(checkRateLimit).toHaveBeenCalledWith(proDbUser.id, 'summary-pro:60s', 10, 60);
             expect(checkRateLimit).toHaveBeenCalledWith(proDbUser.id, 'summary-pro:3600s', 60, 3600);
@@ -356,7 +356,7 @@ describe('LLM burst rate limits (no bill)', () => {
                 rateLimit: { checkRateLimit } as any,
             });
             (controller as any).contentExtractionService.extractContent = extractContent;
-            await expect(controller.import(clerkUser, { url: 'https://example.com/new' })).rejects.toMatchObject({
+            await expect(controller.import(authUser, { url: 'https://example.com/new' })).rejects.toMatchObject({
                 status: HttpStatus.TOO_MANY_REQUESTS,
             });
             expect(extractContent).not.toHaveBeenCalled();
@@ -366,7 +366,7 @@ describe('LLM burst rate limits (no bill)', () => {
         it('import allows within limits', async () => {
             const checkRateLimit = jest.fn().mockResolvedValue({ allowed: true, remaining: 19, resetIn: 60 });
             const { controller } = makeArticlesController({ rateLimit: { checkRateLimit } as any });
-            const result = await controller.import(clerkUser, { url: 'https://example.com/new2' });
+            const result = await controller.import(authUser, { url: 'https://example.com/new2' });
             expect(result.success).toBe(true);
             // 3 per-user windows (min/hr/day) + 1 global import window
             expect(checkRateLimit).toHaveBeenCalledTimes(4);
@@ -376,7 +376,7 @@ describe('LLM burst rate limits (no bill)', () => {
             const checkRateLimit = jest.fn().mockResolvedValue({ allowed: false, remaining: 0, resetIn: 15 });
             const { controller } = makeArticlesController({ rateLimit: { checkRateLimit } as any });
             await expect(
-                controller.createFromExtension(clerkUser, {
+                controller.createFromExtension(authUser, {
                     url: 'https://example.com/ext',
                     title: 'T',
                     content: 'C',
@@ -394,7 +394,7 @@ describe('LLM burst rate limits (no bill)', () => {
                 ...overrides.genAi,
             } as unknown as GenAiService;
             const usersService = {
-                findByClerkId: jest.fn().mockResolvedValue(dbUser),
+                findByAuthId: jest.fn().mockResolvedValue(dbUser),
                 ...overrides.usersService,
             } as unknown as UsersService;
             const articlesService = {
@@ -408,7 +408,7 @@ describe('LLM burst rate limits (no bill)', () => {
 
         it('allows within limits and calls LLM', async () => {
             const { controller, rateLimitService, genAi } = makeTranslationController();
-            const result = await controller.translateArticle(article.id, { targetLanguage: 'es' }, clerkUser);
+            const result = await controller.translateArticle(article.id, { targetLanguage: 'es' }, authUser);
             expect(result.cached).toBe(false);
             expect(rateLimitService.checkRateLimit).toHaveBeenCalledWith(dbUser.id, 'translate:60s', 5, 60);
             expect(rateLimitService.checkRateLimit).toHaveBeenCalledWith(dbUser.id, 'translate:3600s', 20, 3600);
@@ -419,7 +419,7 @@ describe('LLM burst rate limits (no bill)', () => {
             const checkRateLimit = jest.fn().mockResolvedValueOnce({ allowed: false, remaining: 0, resetIn: 25 });
             const genAi = { translateArticle: jest.fn() } as unknown as GenAiService;
             const { controller } = makeTranslationController({ rateLimitService: { checkRateLimit } as any, genAi });
-            await expect(controller.translateArticle(article.id, { targetLanguage: 'es' }, clerkUser)).rejects.toMatchObject({
+            await expect(controller.translateArticle(article.id, { targetLanguage: 'es' }, authUser)).rejects.toMatchObject({
                 status: HttpStatus.TOO_MANY_REQUESTS,
             });
             expect(genAi.translateArticle).not.toHaveBeenCalled();
@@ -433,7 +433,7 @@ describe('LLM burst rate limits (no bill)', () => {
                     findById: jest.fn().mockResolvedValue({ ...article, translations: { es: 'cached' } }),
                 } as any,
             });
-            await expect(controller.translateArticle(article.id, { targetLanguage: 'es' }, clerkUser)).rejects.toMatchObject({
+            await expect(controller.translateArticle(article.id, { targetLanguage: 'es' }, authUser)).rejects.toMatchObject({
                 status: HttpStatus.TOO_MANY_REQUESTS,
             });
         });
@@ -452,7 +452,7 @@ describe('LLM burst rate limits (no bill)', () => {
                 ...overrides.genAi,
             } as unknown as GenAiService;
             const usersService = {
-                findByClerkId: jest.fn().mockResolvedValue(proDbUser),
+                findByAuthId: jest.fn().mockResolvedValue(proDbUser),
                 ...overrides.usersService,
             } as unknown as UsersService;
             const userArticlesService = {
@@ -479,7 +479,7 @@ describe('LLM burst rate limits (no bill)', () => {
 
         it('allows within limits for Pro user', async () => {
             const { controller, rateLimitService } = makeChatController();
-            const result = await controller.chatWithArticle(article.id, { message: 'hello' }, proClerkUser);
+            const result = await controller.chatWithArticle(article.id, { message: 'hello' }, proAuthUser);
             expect(result.response).toBe('hi');
             expect(rateLimitService.checkRateLimit).toHaveBeenCalledWith(proDbUser.id, 'chat:60s', 10, 60);
             expect(rateLimitService.checkRateLimit).toHaveBeenCalledWith(proDbUser.id, 'chat:3600s', 50, 3600);
@@ -492,7 +492,7 @@ describe('LLM burst rate limits (no bill)', () => {
                 generateChatMessage: jest.fn(),
             } as unknown as GenAiService;
             const { controller } = makeChatController({ rateLimitService: { checkRateLimit } as any, genAi });
-            await expect(controller.chatWithArticle(article.id, { message: 'hello' }, proClerkUser)).rejects.toMatchObject({
+            await expect(controller.chatWithArticle(article.id, { message: 'hello' }, proAuthUser)).rejects.toMatchObject({
                 status: HttpStatus.TOO_MANY_REQUESTS,
             });
             expect(genAi.generateEmbeddings).not.toHaveBeenCalled();
@@ -502,10 +502,10 @@ describe('LLM burst rate limits (no bill)', () => {
         it('non-Pro is rejected before rate limit (403)', async () => {
             const checkRateLimit = jest.fn();
             const { controller } = makeChatController({
-                usersService: { findByClerkId: jest.fn().mockResolvedValue(dbUser) } as any,
+                usersService: { findByAuthId: jest.fn().mockResolvedValue(dbUser) } as any,
                 rateLimitService: { checkRateLimit } as any,
             });
-            await expect(controller.chatWithArticle(article.id, { message: 'hello' }, clerkUser)).rejects.toMatchObject({
+            await expect(controller.chatWithArticle(article.id, { message: 'hello' }, authUser)).rejects.toMatchObject({
                 status: HttpStatus.FORBIDDEN,
             });
             expect(checkRateLimit).not.toHaveBeenCalled();
@@ -524,7 +524,7 @@ describe('LLM burst rate limits (no bill)', () => {
             const checkRateLimit = jest.fn().mockResolvedValue({ allowed: false, remaining: 0, resetIn: 12 });
             const genAi = { generateSpeech: jest.fn() } as unknown as GenAiService;
             const { controller } = makeArticlesController({ rateLimit: { checkRateLimit } as any, genAi });
-            await expect(controller.generateArticleAudio(clerkUser, article.id, res())).rejects.toMatchObject({
+            await expect(controller.generateArticleAudio(authUser, article.id, res())).rejects.toMatchObject({
                 status: HttpStatus.TOO_MANY_REQUESTS,
             });
             expect(checkRateLimit).toHaveBeenCalledWith(dbUser.id, 'audio:60s', 5, 60);
@@ -535,7 +535,7 @@ describe('LLM burst rate limits (no bill)', () => {
             const checkRateLimit = jest.fn().mockRejectedValue(new Error('db down'));
             const genAi = { generateSpeech: jest.fn() } as unknown as GenAiService;
             const { controller } = makeArticlesController({ rateLimit: { checkRateLimit } as any, genAi });
-            await expect(controller.generateArticleAudio(clerkUser, article.id, res())).rejects.toMatchObject({
+            await expect(controller.generateArticleAudio(authUser, article.id, res())).rejects.toMatchObject({
                 status: HttpStatus.SERVICE_UNAVAILABLE,
             });
             expect((genAi as any).generateSpeech).not.toHaveBeenCalled();
@@ -554,7 +554,7 @@ describe('LLM burst rate limits (no bill)', () => {
                 } as any,
             });
             const response = res();
-            await controller.generateArticleAudio(clerkUser, article.id, response);
+            await controller.generateArticleAudio(authUser, article.id, response);
             expect(response.redirect).toHaveBeenCalledWith('https://cdn.test/cached.mp3');
             expect(checkRateLimit).not.toHaveBeenCalled();
         });
@@ -569,7 +569,7 @@ describe('LLM burst rate limits (no bill)', () => {
                     findByUserAndArticle: jest.fn().mockResolvedValue({ ...userArticleLink, summary: 'a summary' }),
                 } as any,
             });
-            await expect(controller.generateSummaryAudio(clerkUser, article.id, res())).rejects.toMatchObject({
+            await expect(controller.generateSummaryAudio(authUser, article.id, res())).rejects.toMatchObject({
                 status: HttpStatus.TOO_MANY_REQUESTS,
             });
             expect((genAi as any).generateSummaryAudio).not.toHaveBeenCalled();
@@ -581,7 +581,7 @@ describe('LLM burst rate limits (no bill)', () => {
             const { controller } = makeArticlesController({
                 rateLimit: { checkRateLimit } as any,
                 jobQueue: { addAudioJob } as any,
-                users: { findByClerkId: jest.fn().mockResolvedValue(proDbUser) } as any,
+                users: { findByAuthId: jest.fn().mockResolvedValue(proDbUser) } as any,
                 userArticles: {
                     findByUserAndArticle: jest.fn().mockResolvedValue({
                         ...userArticleLink,
@@ -592,7 +592,7 @@ describe('LLM burst rate limits (no bill)', () => {
             });
             await expect(
                 controller.generatePodcastAudio(
-                    proClerkUser,
+                    proAuthUser,
                     article.id,
                     undefined,
                     undefined,
@@ -612,7 +612,7 @@ describe('LLM burst rate limits (no bill)', () => {
             const { controller } = makeArticlesController({
                 rateLimit: { checkRateLimit } as any,
                 jobQueue: { addAudioJob } as any,
-                users: { findByClerkId: jest.fn().mockResolvedValue(proDbUser) } as any,
+                users: { findByAuthId: jest.fn().mockResolvedValue(proDbUser) } as any,
                 userArticles: {
                     findByUserAndArticle: jest.fn().mockResolvedValue({
                         ...userArticleLink,
@@ -621,7 +621,7 @@ describe('LLM burst rate limits (no bill)', () => {
                     }),
                 } as any,
             });
-            const result = await controller.generatePodcastAudio(proClerkUser, article.id);
+            const result = await controller.generatePodcastAudio(proAuthUser, article.id);
             expect(result.audioUrl).toBe('processing');
             expect(addAudioJob).not.toHaveBeenCalled();
             expect(checkRateLimit).not.toHaveBeenCalled();

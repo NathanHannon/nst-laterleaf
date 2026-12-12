@@ -11,9 +11,10 @@ import {
     UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
+import { isModeratorOrAdminProfile } from '../auth/auth.utils';
 import { CuratedFeedsService } from './curated-feeds.service';
 import { CuratedFeed } from './entities/curated-feed.entity';
 
@@ -28,7 +29,7 @@ import { CuratedFeed } from './entities/curated-feed.entity';
  * create/find/findById/updateById/deleteById endpoints below cover every
  * actual admin operation.
  */
-@UseGuards(ClerkAuthGuard)
+@UseGuards(AppAuthGuard)
 @Controller('curated-feeds')
 export class CuratedFeedController {
     constructor(
@@ -36,21 +37,16 @@ export class CuratedFeedController {
         private readonly configService: ConfigService,
     ) { }
 
-    private requireAdmin(currentUser: ClerkUserProfile): void {
-        const adminClerkIds = this.configService.get<string>('ADMIN_CLERK_IDS')?.split(',');
-        if (adminClerkIds?.includes(currentUser.clerkId)) {
-            return;
-        }
-
-        const role = currentUser.publicMetadata?.role;
-        if (role !== 'admin' && role !== 'moderator') {
+    private requireAdmin(currentUser: AuthUserProfile): void {
+        const adminIds = this.configService.get<string>('ADMIN_USER_IDS');
+        if (!isModeratorOrAdminProfile(currentUser, adminIds)) {
             throw new ForbiddenException('Admin access required');
         }
     }
 
     @Post()
     async create(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Body() body: Omit<CuratedFeed, 'id'>,
     ): Promise<CuratedFeed> {
         this.requireAdmin(currentUser);
@@ -59,7 +55,7 @@ export class CuratedFeedController {
 
     @Get()
     async find(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Query('isActive') isActive?: string,
     ): Promise<CuratedFeed[]> {
         this.requireAdmin(currentUser);
@@ -71,7 +67,7 @@ export class CuratedFeedController {
 
     @Get(':id')
     async findById(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
     ): Promise<CuratedFeed> {
         this.requireAdmin(currentUser);
@@ -80,7 +76,7 @@ export class CuratedFeedController {
 
     @Patch(':id')
     async updateById(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
         @Body() body: Partial<CuratedFeed>,
     ): Promise<void> {
@@ -90,7 +86,7 @@ export class CuratedFeedController {
 
     @Delete(':id')
     async deleteById(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
     ): Promise<void> {
         this.requireAdmin(currentUser);

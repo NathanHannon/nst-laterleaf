@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, NotFoundException, Optional, Param, Post, UnauthorizedException, UseGuards } from '@nestjs/common';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
 import { UsersService } from '../users/users.service';
 import { assertAiEnabled } from '../users/ai-access.util';
 import { ArticlesService } from './articles.service';
@@ -12,7 +12,7 @@ import { GLOBAL_RATE_LIMIT_KEY, GLOBAL_RATE_LIMITS } from '../common/rate-limit/
 
 /**
  */
-@UseGuards(ClerkAuthGuard)
+@UseGuards(AppAuthGuard)
 @Controller('articles')
 export class ArticleTranslationController {
     constructor(
@@ -27,10 +27,10 @@ export class ArticleTranslationController {
     async translateArticle(
         @Param('id') id: string,
         @Body() request: { targetLanguage: string },
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
     ): Promise<{ translation: string; language: string; cached: boolean }> {
         // Burst rate limit: translations are LLM calls on full article content
-        const dbUser = await this.usersService.findByClerkId(currentUser.clerkId);
+        const dbUser = await this.usersService.findByAuthId(currentUser.authId);
         if (!dbUser?.id) {
             throw new UnauthorizedException('User not found.');
         }

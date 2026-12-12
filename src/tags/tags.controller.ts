@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Post, UnauthorizedException, UseGuards } from '@nestjs/common';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
 import { UsersService } from '../users/users.service';
 import { isAiEnabled } from '../users/ai-access.util';
 import { ArticlesService } from '../articles/articles.service';
@@ -13,7 +13,7 @@ import { Tag } from './entities/tag.entity';
 
 /**
  */
-@UseGuards(ClerkAuthGuard)
+@UseGuards(AppAuthGuard)
 @Controller('tags')
 export class TagsController {
     constructor(
@@ -32,8 +32,8 @@ export class TagsController {
      * similarity against the article's embedding).
      */
     @Get('suggest/:userArticleId')
-    async suggestTags(@CurrentUser() currentUser: ClerkUserProfile, @Param('userArticleId') userArticleId: string): Promise<Tag[]> {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+    async suggestTags(@CurrentUser() currentUser: AuthUserProfile, @Param('userArticleId') userArticleId: string): Promise<Tag[]> {
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user?.id) {
             throw new UnauthorizedException('User not found.');
         }
@@ -89,10 +89,10 @@ export class TagsController {
      */
     @Post('add-to-article')
     async addTagToUserArticle(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Body() tagData: { userArticleId: string; name: string },
     ): Promise<Tag> {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user?.id) {
             throw new UnauthorizedException('User not found.');
         }

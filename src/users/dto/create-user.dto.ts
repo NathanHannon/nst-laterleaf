@@ -4,7 +4,7 @@ import type { SubscriptionStatus } from '../entities/user.entity';
 export class CreateUserDto {
     @IsNotEmpty()
     @IsString()
-    clerkId: string;
+    authId: string;
 
     @IsOptional()
     @IsNumber()

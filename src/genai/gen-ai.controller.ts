@@ -1,8 +1,9 @@
 import { BadRequestException, Body, Controller, ForbiddenException, Get, Post, UseGuards } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
+import { isAdminProfile } from '../auth/auth.utils';
 import { UsersService } from '../users/users.service';
 import { GenAiService } from './gen-ai.service';
 import { GenerationService } from './generation.service';
@@ -27,7 +28,7 @@ interface CompareGenerationResult {
 
 /**
  */
-@UseGuards(ClerkAuthGuard)
+@UseGuards(AppAuthGuard)
 @Controller('ai')
 export class GenAiController {
     constructor(
@@ -37,13 +38,9 @@ export class GenAiController {
         private readonly configService: ConfigService,
     ) { }
 
-    private requireAdmin(currentUser: ClerkUserProfile): void {
-        const adminClerkIds = this.configService
-            .get<string>('ADMIN_CLERK_IDS')
-            ?.split(',')
-            .map((id) => id.trim());
-
-        if (adminClerkIds?.includes(currentUser.clerkId) || currentUser.publicMetadata?.role === 'admin') {
+    private requireAdmin(currentUser: AuthUserProfile): void {
+        const adminUserIds = this.configService.get<string>('ADMIN_USER_IDS');
+        if (isAdminProfile(currentUser, adminUserIds)) {
             return;
         }
 
@@ -51,8 +48,8 @@ export class GenAiController {
     }
 
     @Get('tts-voices')
-    async getTtsVoices(@CurrentUser() currentUser: ClerkUserProfile): Promise<object[]> {
-        const dbUser = await this.usersService.findByClerkId(currentUser.clerkId);
+    async getTtsVoices(@CurrentUser() currentUser: AuthUserProfile): Promise<object[]> {
+        const dbUser = await this.usersService.findByAuthId(currentUser.authId);
         const isProUser = dbUser?.isPro ?? false;
 
         return this.genAiService.getTTSVoices(isProUser);
@@ -60,7 +57,7 @@ export class GenAiController {
 
     @Post('compare')
     async compareProviders(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Body() body: CompareGenerationRequest,
     ): Promise<{ results: CompareGenerationResult[] }> {
         this.requireAdmin(currentUser);

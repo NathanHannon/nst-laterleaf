@@ -1,9 +1,9 @@
 import { timingSafeEqual } from 'crypto';
 import { BadRequestException, Controller, Get, HttpCode, HttpStatus, Logger, Post, Req, ServiceUnavailableException, UnauthorizedException, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
 import { UsersService } from '../users/users.service';
 import type { SubscriptionStatus } from '../users/entities/user.entity';
 
@@ -68,7 +68,7 @@ export class RevenuecatWebhookController {
         this.logger.log(`Webhook received: ${payload.event.type} (${payload.environment})`);
 
         try {
-            const clerkId = payload.event.app_user_id;
+            const authId = payload.event.app_user_id;
 
             let subscriber = payload.event.subscriber;
 
@@ -79,7 +79,7 @@ export class RevenuecatWebhookController {
                         : 'https://api.revenuecat.com';
 
                 const rcResponse = await fetch(
-                    `${apiBaseUrl}/v2/subscribers/${encodeURIComponent(clerkId)}`,
+                    `${apiBaseUrl}/v2/subscribers/${encodeURIComponent(authId)}`,
                     {
                         headers: {
                             Authorization: 'Bearer ' + this.rcApiSecret,
@@ -91,7 +91,7 @@ export class RevenuecatWebhookController {
                     const errorBody = await rcResponse.text();
                     if (rcResponse.status === 404) {
                         console.warn(
-                            `[WARN] Subscriber with app_user_id '${clerkId}' not found in RevenueCat ${payload.environment}. Ignoring event.`,
+                            `[WARN] Subscriber with app_user_id '${authId}' not found in RevenueCat ${payload.environment}. Ignoring event.`,
                         );
                         return 'Subscriber not found, ignoring.';
                     }
@@ -129,12 +129,12 @@ export class RevenuecatWebhookController {
             );
             const { count } = await this.usersService.updateAll(
                 { isPro: hasProAccess, subscriptionStatus, subscriptionExpiration },
-                { clerkId },
+                { authId },
             );
             if (count === 0) {
-                this.logger.warn(`RevenueCat webhook matched 0 local users for clerkId '${clerkId}'.`);
+                this.logger.warn(`RevenueCat webhook matched 0 local users for authId '${authId}'.`);
             } else {
-                console.log(`[4/5] \u2705 Database updated for user: ${clerkId}`);
+                console.log(`[4/5] \u2705 Database updated for user: ${authId}`);
             }
 
             const duration = Date.now() - startTime;
@@ -148,19 +148,19 @@ export class RevenuecatWebhookController {
         }
     }
 
-    @UseGuards(ClerkAuthGuard)
+    @UseGuards(AppAuthGuard)
     @Get('portal')
-    async createPortalSession(@CurrentUser() user: ClerkUserProfile): Promise<{ url: string }> {
+    async createPortalSession(@CurrentUser() user: AuthUserProfile): Promise<{ url: string }> {
         if (!this.rcApiSecret) {
             throw new ServiceUnavailableException('RevenueCat portal is not configured.');
         }
-        const clerkId = user.clerkId;
+        const authId = user.authId;
 
         // NOTE: The management URL API does not have a separate sandbox endpoint.
         // RevenueCat automatically directs the user to the correct environment
         // (sandbox/production) based on their most recent purchase history.
         const response = await fetch(
-            'https://api.revenuecat.com/v2/subscribers/' + clerkId + '/management/url',
+            'https://api.revenuecat.com/v2/subscribers/' + encodeURIComponent(authId) + '/management/url',
             {
                 method: 'POST',
                 headers: {

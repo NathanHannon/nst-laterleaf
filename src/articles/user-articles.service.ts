@@ -163,7 +163,7 @@ export class UserArticlesService {
 
     /**
      * Bulk-deletes all UserArticle rows for the given user. Used by the
-     * Clerk `user.deleted` webhook handler's cascade cleanup.
+     * WorkOS `user.deleted` webhook handler's cascade cleanup.
      */
     async deleteAllForUser(userId: string): Promise<number> {
         const result = await this.userArticlesRepository.delete({ userId });

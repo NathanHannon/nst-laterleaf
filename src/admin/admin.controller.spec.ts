@@ -1,7 +1,7 @@
 import { ForbiddenException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import type { ArticlesService } from '../articles/articles.service';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
 import type { BlockedDomainsService } from '../content-moderation/blocked-domains.service';
 import type { JobQueueService } from '../jobs/job-queue.service';
 import type { UsersService } from '../users/users.service';
@@ -39,20 +39,22 @@ describe('AdminController', () => {
         jobQueueService,
     );
 
-    const user = (clerkId: string, role?: string) => ({
-        clerkId,
-        publicMetadata: role ? { role } : {},
-    }) as ClerkUserProfile;
+    const user = (authId: string, role?: string) => ({
+        id: authId,
+        authId,
+        role,
+        rawToken: {},
+    }) as AuthUserProfile;
 
     afterEach(() => jest.clearAllMocks());
 
-    it('reports access for configured Clerk IDs', () => {
+    it('reports access for configured admin user IDs', () => {
         jest.mocked(configService.get).mockReturnValue('other, admin_123');
 
         expect(controller.checkAccess(user('admin_123'))).toMatchObject({
             isAdmin: true,
             canSelectAiProvider: true,
-            clerkId: 'admin_123',
+            authId: 'admin_123',
         });
     });
 

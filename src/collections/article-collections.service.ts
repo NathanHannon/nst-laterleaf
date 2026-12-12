@@ -75,7 +75,7 @@ export class ArticleCollectionsService {
 
     /**
      * Bulk-deletes all article-collection links for the given collection
-     * ids. Used by the Clerk `user.deleted` webhook handler's cascade
+     * ids. Used by the WorkOS `user.deleted` webhook handler's cascade
      * cleanup.
      */
     async deleteByCollectionIds(collectionIds: string[]): Promise<void> {

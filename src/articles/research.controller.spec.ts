@@ -1,10 +1,10 @@
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
 import { ResearchController } from './research.controller';
 
 describe('ResearchController pasted sources', () => {
     it('includes user-scoped pasted search results in research sources', async () => {
         const usersService = {
-            findByClerkId: jest.fn().mockResolvedValue({ id: 'user-a', isPro: true }),
+            findByAuthId: jest.fn().mockResolvedValue({ id: 'user-a', isPro: true }),
         };
         const articlesService = {
             semanticSearch: jest.fn().mockResolvedValue([]),
@@ -35,7 +35,7 @@ describe('ResearchController pasted sources', () => {
 
         const result = await controller.researchArticles(
             { query: 'the topic' },
-            { clerkId: 'clerk-a' } as ClerkUserProfile,
+            { authId: 'user-a' } as AuthUserProfile,
         );
 
         expect(userArticlesService.semanticSearchPasted).toHaveBeenCalledWith([0.1, 0.2], 'user-a', 15);
@@ -53,8 +53,8 @@ describe('ResearchController pasted sources', () => {
 
     it('caches reports per user when query and matching sources are unchanged, and invalidates on source change or force', async () => {
         const usersService = {
-            findByClerkId: jest.fn(async (clerkId: string) => ({
-                id: clerkId === 'clerk-a' ? 'user-a' : 'user-b',
+            findByAuthId: jest.fn(async (authId: string) => ({
+                id: authId === 'user-a' ? 'user-a' : 'user-b',
                 isPro: true,
             })),
         };
@@ -86,17 +86,17 @@ describe('ResearchController pasted sources', () => {
         );
 
         // 1. First call populates cache
-        const first = await controller.researchArticles({ query: '  AI   Safety ' }, { clerkId: 'clerk-a' } as ClerkUserProfile);
+        const first = await controller.researchArticles({ query: '  AI   Safety ' }, { authId: 'user-a' } as AuthUserProfile);
         expect(first.report).toBe('Report v1');
         expect(genAiService.generateResearchReport).toHaveBeenCalledTimes(1);
 
         // 2. Normalized repeat call for same user hits cache
-        const second = await controller.researchArticles({ query: 'ai safety' }, { clerkId: 'clerk-a' } as ClerkUserProfile);
+        const second = await controller.researchArticles({ query: 'ai safety' }, { authId: 'user-a' } as AuthUserProfile);
         expect(second.report).toBe('Report v1');
         expect(genAiService.generateResearchReport).toHaveBeenCalledTimes(1);
 
         // 3. Different user with same query + same article ID does NOT share cache
-        const otherUser = await controller.researchArticles({ query: 'ai safety' }, { clerkId: 'clerk-b' } as ClerkUserProfile);
+        const otherUser = await controller.researchArticles({ query: 'ai safety' }, { authId: 'user-b' } as AuthUserProfile);
         expect(otherUser.report).toBe('Report for user B');
         expect(genAiService.generateResearchReport).toHaveBeenCalledTimes(2);
 
@@ -105,12 +105,12 @@ describe('ResearchController pasted sources', () => {
             { id: 'art-1', title: 'Article 1', url: 'https://example.com/1', content: 'Body 1', distance: 0.1 },
             { id: 'art-2', title: 'Article 2', url: 'https://example.com/2', content: 'Body 2', distance: 0.2 },
         ]);
-        const updated = await controller.researchArticles({ query: 'ai safety' }, { clerkId: 'clerk-a' } as ClerkUserProfile);
+        const updated = await controller.researchArticles({ query: 'ai safety' }, { authId: 'user-a' } as AuthUserProfile);
         expect(updated.report).toBe('Report with new article');
         expect(genAiService.generateResearchReport).toHaveBeenCalledTimes(3);
 
         // 5. force: true bypasses cache
-        const forced = await controller.researchArticles({ query: 'ai safety', force: true }, { clerkId: 'clerk-a' } as ClerkUserProfile);
+        const forced = await controller.researchArticles({ query: 'ai safety', force: true }, { authId: 'user-a' } as AuthUserProfile);
         expect(forced.report).toBe('Forced fresh report');
         expect(genAiService.generateResearchReport).toHaveBeenCalledTimes(4);
     });

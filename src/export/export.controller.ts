@@ -1,8 +1,8 @@
 import { Controller, Get, Res, UnauthorizedException, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
 import { UsersService } from '../users/users.service';
 import { ArticlesService } from '../articles/articles.service';
 import { UserArticlesService } from '../articles/user-articles.service';
@@ -25,7 +25,7 @@ interface ExportData {
 
 /**
  */
-@UseGuards(ClerkAuthGuard)
+@UseGuards(AppAuthGuard)
 @Controller('export')
 export class ExportController {
     constructor(
@@ -38,8 +38,8 @@ export class ExportController {
         private readonly tagsService: TagsService,
     ) { }
 
-    private async getUserExportData(currentUser: ClerkUserProfile): Promise<ExportData[]> {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+    private async getUserExportData(currentUser: AuthUserProfile): Promise<ExportData[]> {
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user?.id) {
             throw new UnauthorizedException('User not found');
         }
@@ -94,7 +94,7 @@ export class ExportController {
 
     @Get('csv')
     async exportCsv(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Res({ passthrough: false }) res: Response,
     ): Promise<void> {
         const data = await this.getUserExportData(currentUser);
@@ -128,7 +128,7 @@ export class ExportController {
 
     @Get('html')
     async exportHtml(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Res({ passthrough: false }) res: Response,
     ): Promise<void> {
         const data = await this.getUserExportData(currentUser);
@@ -195,7 +195,7 @@ export class ExportController {
 
     @Get('json')
     async exportJson(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Res({ passthrough: false }) res: Response,
     ): Promise<void> {
         const data = await this.getUserExportData(currentUser);

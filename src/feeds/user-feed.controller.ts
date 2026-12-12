@@ -11,9 +11,9 @@ import {
     UnauthorizedException,
     UseGuards,
 } from '@nestjs/common';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
 import { UsersService } from '../users/users.service';
 import { FeedsService } from './feeds.service';
 import { FeedArticlesService } from './feed-articles.service';
@@ -30,7 +30,7 @@ import { UserFeed } from './entities/user-feed.entity';
  * that LB's `include: [{relation: 'feed'}]` would have attached are joined
  * manually here via `FeedsService`.
  */
-@UseGuards(ClerkAuthGuard)
+@UseGuards(AppAuthGuard)
 @Controller('users/me')
 export class UserFeedController {
     constructor(
@@ -43,9 +43,9 @@ export class UserFeedController {
 
     @Get('feeds')
     async findMine(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
     ): Promise<(UserFeed & { feed?: Awaited<ReturnType<FeedsService['findById']>> })[]> {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user?.id) {
             throw new UnauthorizedException('User not found');
         }
@@ -60,10 +60,10 @@ export class UserFeedController {
 
     @Post('feeds')
     async create(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Body() feedRequest: { url: string; titleOverride?: string },
     ): Promise<UserFeed & { feed?: Awaited<ReturnType<FeedsService['findById']>> }> {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user?.id) {
             throw new UnauthorizedException('User not found');
         }
@@ -111,10 +111,10 @@ export class UserFeedController {
 
     @Delete('feeds/:id')
     async deleteById(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
     ): Promise<void> {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user?.id) {
             throw new UnauthorizedException('User not found');
         }
@@ -131,7 +131,7 @@ export class UserFeedController {
 
     @Get('feed-articles')
     async findMyFeedArticles(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Query('limit') limit?: string,
     ): Promise<
         {
@@ -148,7 +148,7 @@ export class UserFeedController {
             feedUrl: string;
         }[]
     > {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user?.id) {
             throw new UnauthorizedException('User not found');
         }

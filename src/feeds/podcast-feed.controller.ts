@@ -14,9 +14,10 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Not, Repository } from 'typeorm';
 import { randomUUID } from 'crypto';
 import type { Request } from 'express';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
+import { hasProOrAdminAccess } from '../auth/auth.utils';
 import { UsersService } from '../users/users.service';
 import { assertAiEnabled } from '../users/ai-access.util';
 import { UserArticle } from '../articles/entities/user-article.entity';
@@ -47,19 +48,14 @@ export class PodcastFeedController {
     private getSigningSecret(): string {
         return (
             process.env.PODCAST_FEED_SECRET ||
-            process.env.CLERK_WEBHOOK_SECRET ||
+            process.env.WORKOS_WEBHOOK_SECRET ||
             process.env.DATABASE_PASSWORD ||
             'laterleaf-dev-podcast-secret'
         );
     }
 
-    private hasProEntitlement(user: { isPro?: boolean }, profile?: ClerkUserProfile): boolean {
-        if (user.isPro) return true;
-        const meta = profile?.publicMetadata as { role?: string; features?: string[] } | undefined;
-        if (meta?.role === 'admin') return true;
-        if (meta?.features?.includes('research_grade_ai')) return true;
-        const pla = String(profile?.rawToken?.pla ?? '');
-        return pla.includes('pro') || pla.includes('max') || pla.includes('premium');
+    private hasProEntitlement(user: { isPro?: boolean }, profile?: AuthUserProfile): boolean {
+        return hasProOrAdminAccess(user.isPro, profile);
     }
 
     private resolveBaseUrl(req: Request): string {
@@ -75,12 +71,12 @@ export class PodcastFeedController {
      * and current episode count.
      */
     @Get('me/feed')
-    @UseGuards(ClerkAuthGuard)
+    @UseGuards(AppAuthGuard)
     async getMyPodcastFeed(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Req() req: Request,
     ): Promise<{ feedUrl: string; episodeCount: number }> {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user) {
             throw new NotFoundException('User not found.');
         }
@@ -108,9 +104,9 @@ export class PodcastFeedController {
      * their library and their Private Podcast RSS Feed.
      */
     @Post('me/briefing')
-    @UseGuards(ClerkAuthGuard)
+    @UseGuards(AppAuthGuard)
     async generateMorningBriefing(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
     ): Promise<{
         id: string;
         title: string;
@@ -118,7 +114,7 @@ export class PodcastFeedController {
         script: string;
         articleCount: number;
     }> {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user) {
             throw new NotFoundException('User not found.');
         }

@@ -12,9 +12,10 @@ import {
     UnauthorizedException,
     UseGuards,
 } from '@nestjs/common';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
+import { hasProOrAdminAccess } from '../auth/auth.utils';
 import { UsersService } from '../users/users.service';
 import { assertAiEnabled } from '../users/ai-access.util';
 import { ArticlesService } from '../articles/articles.service';
@@ -31,7 +32,7 @@ import { ArticleCollection } from './entities/article-collection.entity';
  * (bulk operations on linked articles) are not called by the frontend and
  * are intentionally not exposed here.
  */
-@UseGuards(ClerkAuthGuard)
+@UseGuards(AppAuthGuard)
 @Controller('collections')
 export class CollectionArticlesController {
     constructor(
@@ -42,17 +43,12 @@ export class CollectionArticlesController {
         private readonly generationService: GenerationService,
     ) { }
 
-    private hasProEntitlement(user: { isPro?: boolean }, profile: ClerkUserProfile): boolean {
-        if (user.isPro) return true;
-        const meta = profile.publicMetadata as { role?: string; features?: string[] } | undefined;
-        if (meta?.role === 'admin') return true;
-        if (meta?.features?.includes('research_grade_ai')) return true;
-        const pla = String(profile.rawToken?.pla ?? '');
-        return pla.includes('pro') || pla.includes('max') || pla.includes('premium');
+    private hasProEntitlement(user: { isPro?: boolean }, profile: AuthUserProfile): boolean {
+        return hasProOrAdminAccess(user.isPro, profile);
     }
 
-    private async getOwnedCollection(collectionId: string, currentUser: ClerkUserProfile) {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+    private async getOwnedCollection(collectionId: string, currentUser: AuthUserProfile) {
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user?.id) {
             throw new UnauthorizedException('USER_NOT_FOUND');
         }
@@ -65,7 +61,7 @@ export class CollectionArticlesController {
 
     @Get(':id/articles')
     async find(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
     ): Promise<Article[]> {
         await this.getOwnedCollection(id, currentUser);
@@ -82,7 +78,7 @@ export class CollectionArticlesController {
      */
     @Post(':id/synthesize')
     async synthesize(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
     ): Promise<{
         collectionName: string;
@@ -132,7 +128,7 @@ export class CollectionArticlesController {
 
     @Post(':id/link-article')
     async linkArticle(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') collectionId: string,
         @Body() body: { articleId: string },
     ): Promise<ArticleCollection> {
@@ -155,7 +151,7 @@ export class CollectionArticlesController {
 
     @Delete(':collectionId/unlink-article/:articleId')
     async unlinkArticle(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('collectionId') collectionId: string,
         @Param('articleId') articleId: string,
     ): Promise<void> {

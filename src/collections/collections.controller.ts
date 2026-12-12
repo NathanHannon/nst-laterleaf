@@ -13,16 +13,16 @@ import {
     UseGuards,
 } from '@nestjs/common';
 import { FindOptionsWhere } from 'typeorm';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
 import { UsersService } from '../users/users.service';
 import { CollectionsService } from './collections.service';
 import { Collection } from './entities/collection.entity';
 
 /**
  */
-@UseGuards(ClerkAuthGuard)
+@UseGuards(AppAuthGuard)
 @Controller('collections')
 export class CollectionsController {
     constructor(
@@ -30,8 +30,8 @@ export class CollectionsController {
         private readonly usersService: UsersService,
     ) { }
 
-    private async getUserId(currentUser: ClerkUserProfile): Promise<string> {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+    private async getUserId(currentUser: AuthUserProfile): Promise<string> {
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user?.id) {
             throw new UnauthorizedException('USER_NOT_FOUND');
         }
@@ -51,7 +51,7 @@ export class CollectionsController {
 
     @Post()
     async create(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Body() collection: Partial<Collection>,
     ): Promise<Collection> {
         const userId = await this.getUserId(currentUser);
@@ -60,7 +60,7 @@ export class CollectionsController {
 
     @Get('count')
     async count(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Query('where') where?: string,
     ): Promise<{ count: number }> {
         const userId = await this.getUserId(currentUser);
@@ -72,7 +72,7 @@ export class CollectionsController {
 
     @Get()
     async find(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Query('filter') filter?: string,
     ): Promise<Collection[]> {
         const userId = await this.getUserId(currentUser);
@@ -85,7 +85,7 @@ export class CollectionsController {
 
     @Patch()
     async updateAll(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Body() collection: Partial<Collection>,
         @Query('where') where?: string,
     ): Promise<{ count: number }> {
@@ -96,7 +96,7 @@ export class CollectionsController {
 
     @Get(':id')
     async findById(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
     ): Promise<Collection> {
         const userId = await this.getUserId(currentUser);
@@ -105,7 +105,7 @@ export class CollectionsController {
 
     @Patch(':id')
     async updateById(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
         @Body() collection: Partial<Collection>,
     ): Promise<void> {
@@ -116,7 +116,7 @@ export class CollectionsController {
 
     @Put(':id')
     async replaceById(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
         @Body() collection: Partial<Collection>,
     ): Promise<void> {
@@ -127,7 +127,7 @@ export class CollectionsController {
 
     @Delete(':id')
     async deleteById(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
     ): Promise<void> {
         const userId = await this.getUserId(currentUser);

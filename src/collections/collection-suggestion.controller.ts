@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, ForbiddenException, Get, Post, UseGuards } from '@nestjs/common';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
 import { UsersService } from '../users/users.service';
 import { isAiEnabled } from '../users/ai-access.util';
 import { ArticlesService } from '../articles/articles.service';
@@ -11,7 +11,7 @@ import { ArticleCollectionsService } from './article-collections.service';
 
 /**
  */
-@UseGuards(ClerkAuthGuard)
+@UseGuards(AppAuthGuard)
 @Controller('collections')
 export class CollectionSuggestionController {
     constructor(
@@ -30,10 +30,10 @@ export class CollectionSuggestionController {
      */
     @Post('suggest-for-article')
     async suggestForArticle(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Body() request: { articleId?: string; title?: string; content?: string },
     ): Promise<string[]> {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user?.id) {
             throw new ForbiddenException('USER_NOT_FOUND');
         }

@@ -7,9 +7,9 @@ import {
     UnauthorizedException,
     UseGuards,
 } from '@nestjs/common';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
 import { UsersService } from '../users/users.service';
 import { ArticlesService } from '../articles/articles.service';
 import { UserArticlesService } from '../articles/user-articles.service';
@@ -30,7 +30,7 @@ export interface ParsedBookmark {
  * Omnivore (JSON/CSV), Readwise Reader (CSV), and Chrome/Firefox/Safari HTML
  * bookmarks, and imports items via a rate-limited, SSRF-protected endpoint.
  */
-@UseGuards(ClerkAuthGuard)
+@UseGuards(AppAuthGuard)
 @Controller('import')
 export class ImportController {
     private readonly logger = new Logger(ImportController.name);
@@ -43,8 +43,8 @@ export class ImportController {
         private readonly rateLimitService: RateLimitService,
     ) {}
 
-    private async getUser(currentUser: ClerkUserProfile) {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+    private async getUser(currentUser: AuthUserProfile) {
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user?.id) {
             throw new UnauthorizedException('User not found.');
         }
@@ -54,7 +54,7 @@ export class ImportController {
     @Post('parse')
     async parseImportFile(
         @Body() body: { content: string; format: 'html' | 'csv' | 'json' },
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
     ): Promise<{ bookmarks: ParsedBookmark[]; source: string; total: number }> {
         await this.getUser(currentUser);
 
@@ -108,7 +108,7 @@ export class ImportController {
     @Post('item')
     async importItem(
         @Body() body: { url?: string; title?: string },
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
     ): Promise<{ status: 'imported' | 'duplicate' | 'link_only'; id?: string; title?: string }> {
         const rawUrl = body?.url?.trim();
         if (!rawUrl) {

@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, Param, Patch, Query, UseGuards } from '@nestjs/common';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { TagsService } from './tags.service';
 import { UserArticleTagsService } from './user-article-tags.service';
 import { Tag } from './entities/tag.entity';
@@ -11,10 +11,10 @@ import { Tag } from './entities/tag.entity';
  *
  * NOTE: matches the ORIGINAL controller's behavior of NOT verifying that
  * the `:id` UserArticle actually belongs to the requesting user — only
- * `@authenticate('clerk')`/`ClerkAuthGuard` gates access. Ported as-is for
+ * `AppAuthGuard` gates access. Ported as-is for
  * parity; worth a security review later.
  */
-@UseGuards(ClerkAuthGuard)
+@UseGuards(AppAuthGuard)
 @Controller('user-articles')
 export class UserArticleTagsController {
     constructor(

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
     FindOptionsWhere,
@@ -6,6 +6,7 @@ import {
     Repository,
 } from 'typeorm';
 import { User } from './entities/user.entity';
+import { Collection } from '../collections/entities/collection.entity';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdatePreferencesDto } from './dto/update-preferences.dto';
 
@@ -14,10 +15,13 @@ export class UsersService {
     constructor(
         @InjectRepository(User)
         private readonly usersRepository: Repository<User>,
+        @Optional()
+        @InjectRepository(Collection)
+        private readonly collectionsRepository?: Repository<Collection>,
     ) { }
 
-    findByClerkId(clerkId: string): Promise<User | null> {
-        return this.usersRepository.findOne({ where: { clerkId } });
+    findByAuthId(authId: string): Promise<User | null> {
+        return this.usersRepository.findOne({ where: { authId } });
     }
 
     findById(id: string): Promise<User | null> {
@@ -28,12 +32,49 @@ export class UsersService {
         await this.usersRepository.update({ id }, partial);
     }
 
-    async findByClerkIdOrThrow(clerkId: string): Promise<User> {
-        const user = await this.findByClerkId(clerkId);
+    async findByAuthIdOrThrow(authId: string): Promise<User> {
+        const user = await this.findByAuthId(authId);
         if (!user) {
             throw new NotFoundException('User not found');
         }
         return user;
+    }
+
+    /**
+     * Returns the local user record for `authId`, provisioning it (along with
+     * the default `Archive` collection) on first sight so sign-up never races
+     * with the `user.created` webhook or breaks local dev without webhooks.
+     */
+    async findOrProvisionByAuthId(authId: string): Promise<User> {
+        const existing = await this.findByAuthId(authId);
+        if (existing) {
+            return existing;
+        }
+
+        try {
+            const created = await this.create({ authId, isPro: false });
+            if (created?.id && this.collectionsRepository) {
+                const existingArchive = await this.collectionsRepository.findOne({
+                    where: { userId: created.id, name: 'Archive' },
+                });
+                if (!existingArchive) {
+                    await this.collectionsRepository.save(
+                        this.collectionsRepository.create({
+                            name: 'Archive',
+                            description: 'A collection for your archived articles.',
+                            userId: created.id,
+                        }),
+                    );
+                }
+            }
+            return created;
+        } catch (err) {
+            const raced = await this.findByAuthId(authId);
+            if (raced) {
+                return raced;
+            }
+            throw err;
+        }
     }
 
     create(dto: CreateUserDto): Promise<User> {
@@ -62,7 +103,7 @@ export class UsersService {
     }
 
     async updatePreferences(
-        clerkId: string,
+        authId: string,
         dto: UpdatePreferencesDto,
     ): Promise<void> {
         const updateData: Partial<User> = {};
@@ -72,11 +113,11 @@ export class UsersService {
 
         if (Object.keys(updateData).length === 0) return;
 
-        await this.usersRepository.update({ clerkId }, updateData);
+        await this.usersRepository.update({ authId }, updateData);
     }
 
-    async demote(clerkId: string): Promise<void> {
-        const user = await this.findByClerkId(clerkId);
+    async demote(authId: string): Promise<void> {
+        const user = await this.findByAuthId(authId);
         if (user) {
             await this.usersRepository.update(
                 { id: user.id },

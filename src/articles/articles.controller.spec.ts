@@ -1,6 +1,6 @@
 import { ForbiddenException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
 import type { ContentExtractionService } from '../content-extraction/content-extraction.service';
 import type { MetadataScrapingService } from '../content-extraction/metadata-scraping.service';
 import type { ContentModerationService } from '../content-moderation/content-moderation.service';
@@ -18,10 +18,10 @@ jest.mock('../jobs/job-queue.service', () => ({
 }));
 
 describe('ArticlesController provider authorization', () => {
-    const nonAdmin: ClerkUserProfile = {
+    const nonAdmin: AuthUserProfile = {
         id: 'user_123',
-        clerkId: 'user_123',
-        publicMetadata: { role: 'user' },
+        authId: 'user_123',
+        role: 'user',
         rawToken: {},
     };
 
@@ -36,7 +36,7 @@ describe('ArticlesController provider authorization', () => {
             }),
         } as unknown as UserArticlesService;
         const usersService = {
-            findByClerkId: jest.fn().mockResolvedValue({
+            findByAuthId: jest.fn().mockResolvedValue({
                 id: 'database-user-id',
                 isPro: true,
             }),
@@ -64,7 +64,7 @@ describe('ArticlesController provider authorization', () => {
 
     it('rejects a provider query submitted by a free non-admin before generation', async () => {
         const usersService = {
-            findByClerkId: jest.fn().mockResolvedValue({
+            findByAuthId: jest.fn().mockResolvedValue({
                 id: 'database-user-id',
                 isPro: false,
                 basicCreditsUsed: 0,
@@ -109,14 +109,14 @@ describe('ArticlesController provider authorization', () => {
     it('allows a Pro non-admin to choose a provider for a summary', async () => {
         const user = {
             id: 'database-user-id',
-            clerkId: 'user_123',
+            authId: 'user_123',
             isPro: true,
             basicCreditsUsed: 0,
             proCreditsUsed: 0,
             creditsResetAt: new Date(),
         };
         const usersService = {
-            findByClerkId: jest.fn().mockResolvedValue(user),
+            findByAuthId: jest.fn().mockResolvedValue(user),
             save: jest.fn().mockImplementation(async (savedUser) => savedUser),
         } as unknown as UsersService;
         const userArticlesService = {
@@ -148,7 +148,7 @@ describe('ArticlesController provider authorization', () => {
     it('returns a soft-cap warning when a free user is nearing their monthly summary limit', async () => {
         const user = {
             id: 'database-user-id',
-            clerkId: 'user_123',
+            authId: 'user_123',
             isPro: false,
             basicCreditsUsed: 44,
             proCreditsUsed: 0,
@@ -169,7 +169,7 @@ describe('ArticlesController provider authorization', () => {
         } as unknown as UserArticlesService;
 
         const usersService = {
-            findByClerkId: jest.fn().mockResolvedValue(user),
+            findByAuthId: jest.fn().mockResolvedValue(user),
             save: jest.fn().mockImplementation(async (savedUser) => savedUser),
         } as unknown as UsersService;
 
@@ -229,7 +229,7 @@ describe('ArticlesController provider authorization', () => {
             })),
         } as unknown as UserArticlesService;
         const usersService = {
-            findByClerkId: jest.fn().mockResolvedValue({ id: 'database-user-id', isPro: false }),
+            findByAuthId: jest.fn().mockResolvedValue({ id: 'database-user-id', isPro: false }),
         } as unknown as UsersService;
         const controller = new ArticlesController(
             {} as ArticlesService,
@@ -277,7 +277,7 @@ describe('ArticlesController provider authorization', () => {
             updateById: jest.fn().mockResolvedValue(undefined),
         } as unknown as UserArticlesService;
         const usersService = {
-            findByClerkId: jest.fn().mockResolvedValue({ id: 'database-user-id', isPro: true }),
+            findByAuthId: jest.fn().mockResolvedValue({ id: 'database-user-id', isPro: true }),
         } as unknown as UsersService;
         const storageService = {
             checkAudioExists: jest.fn().mockResolvedValue(audioUrl),
@@ -316,7 +316,7 @@ describe('ArticlesController provider authorization', () => {
             updateById: jest.fn().mockResolvedValue(undefined),
         } as unknown as UserArticlesService;
         const usersService = {
-            findByClerkId: jest.fn().mockResolvedValue({ id: 'database-user-id', isPro: true }),
+            findByAuthId: jest.fn().mockResolvedValue({ id: 'database-user-id', isPro: true }),
         } as unknown as UsersService;
         const storageService = {
             deletePodcastAudio: jest.fn().mockResolvedValue(undefined),
@@ -355,7 +355,7 @@ describe('ArticlesController provider authorization', () => {
             delete: deleteUserArticle,
         } as unknown as UserArticlesService;
         const usersService = {
-            findByClerkId: jest.fn().mockResolvedValue({ id: 'database-user-id', isPro: false }),
+            findByAuthId: jest.fn().mockResolvedValue({ id: 'database-user-id', isPro: false }),
         } as unknown as UsersService;
         const storageService = {
             checkAudioExists: jest.fn().mockResolvedValue(audioUrl),
@@ -405,7 +405,7 @@ describe('ArticlesController provider authorization', () => {
             findByUserAndArticle: jest.fn().mockResolvedValue({ id: 'user-article-id' }),
         } as unknown as UserArticlesService;
         const usersService = {
-            findByClerkId: jest.fn().mockResolvedValue({ id: 'database-user-id', isPro: false }),
+            findByAuthId: jest.fn().mockResolvedValue({ id: 'database-user-id', isPro: false }),
         } as unknown as UsersService;
         const controller = new ArticlesController(
             articlesService,
@@ -437,7 +437,7 @@ describe('ArticlesController provider authorization', () => {
 
     it('returns an empty list for pasted or url-only articles when fetching related articles', async () => {
         const usersService = {
-            findByClerkId: jest.fn().mockResolvedValue({ id: 'database-user-id', isPro: false }),
+            findByAuthId: jest.fn().mockResolvedValue({ id: 'database-user-id', isPro: false }),
         } as unknown as UsersService;
         const controller = new ArticlesController(
             {} as ArticlesService,

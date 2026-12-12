@@ -6,7 +6,7 @@ import { ArticlesModule } from '../articles/articles.module';
 import { TagsModule } from '../tags/tags.module';
 import { ContentExtractionModule } from '../content-extraction/content-extraction.module';
 import { UserArticle } from '../articles/entities/user-article.entity';
-import { ClerkWebhookController } from './clerk-webhook.controller';
+import { WorkosWebhookController } from './workos-webhook.controller';
 import { RevenuecatWebhookController } from './revenuecat-webhook.controller';
 import { NewsletterWebhookController } from './newsletter-webhook.controller';
 
@@ -20,7 +20,7 @@ import { NewsletterWebhookController } from './newsletter-webhook.controller';
         ContentExtractionModule,
     ],
     controllers: [
-        ClerkWebhookController,
+        WorkosWebhookController,
         RevenuecatWebhookController,
         NewsletterWebhookController,
     ],

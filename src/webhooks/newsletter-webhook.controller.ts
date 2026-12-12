@@ -19,9 +19,10 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Like, MoreThan, Repository } from 'typeorm';
 import { timingSafeEqual } from 'crypto';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
+import { parseAdminUserIds } from '../auth/auth.utils';
 import { UsersService } from '../users/users.service';
 import { UserArticle } from '../articles/entities/user-article.entity';
 import { ContentExtractionService } from '../content-extraction/content-extraction.service';
@@ -67,7 +68,7 @@ export class NewsletterWebhookController {
         return (
             process.env.NEWSLETTER_WEBHOOK_SECRET ||
             process.env.PODCAST_FEED_SECRET ||
-            process.env.CLERK_WEBHOOK_SECRET ||
+            process.env.WORKOS_WEBHOOK_SECRET ||
             'laterleaf-dev-newsletter-secret'
         );
     }
@@ -84,13 +85,9 @@ export class NewsletterWebhookController {
         return a.length === b.length && timingSafeEqual(a, b);
     }
 
-    private isProOrAdmin(clerkId: string, isPro: boolean, role?: unknown): boolean {
+    private isProOrAdmin(authId: string, isPro: boolean, role?: unknown): boolean {
         if (isPro || role === 'admin') return true;
-        const adminClerkIds = (process.env.ADMIN_CLERK_IDS || '')
-            .split(',')
-            .map((id) => id.trim())
-            .filter(Boolean);
-        return adminClerkIds.includes(clerkId);
+        return parseAdminUserIds().includes(authId);
     }
 
     private async countWeeklyNewsletters(userId: string): Promise<number> {
@@ -121,9 +118,9 @@ export class NewsletterWebhookController {
     }
 
     @Get('address')
-    @UseGuards(ClerkAuthGuard)
+    @UseGuards(AppAuthGuard)
     async getMyNewsletterAddress(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
     ): Promise<{
         address: string;
         weeklyUsed: number;
@@ -134,7 +131,7 @@ export class NewsletterWebhookController {
             throw new ServiceUnavailableException('Newsletter inbox is currently disabled.');
         }
 
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user) {
             throw new NotFoundException('User not found.');
         }
@@ -142,9 +139,9 @@ export class NewsletterWebhookController {
         const address = buildNewsletterAddress(user.id, this.getInboundDomain(), this.getSigningSecret());
         const weeklyUsed = await this.countWeeklyNewsletters(user.id);
         const hasPro = this.isProOrAdmin(
-            user.clerkId,
+            user.authId,
             Boolean(user.isPro),
-            currentUser.publicMetadata?.role,
+            currentUser.role,
         );
 
         return {
@@ -186,7 +183,7 @@ export class NewsletterWebhookController {
             throw new NotFoundException('User not found.');
         }
 
-        const hasPro = this.isProOrAdmin(user.clerkId, Boolean(user.isPro));
+        const hasPro = this.isProOrAdmin(user.authId, Boolean(user.isPro));
         if (!hasPro) {
             const weeklyUsed = await this.countWeeklyNewsletters(user.id);
             if (weeklyUsed >= FREE_WEEKLY_NEWSLETTER_LIMIT) {

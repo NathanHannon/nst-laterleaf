@@ -13,9 +13,10 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Request, Response } from 'express';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
+import { isAdminProfile } from '../auth/auth.utils';
 import { UsersService } from '../users/users.service';
 import { UserArticlesService } from '../articles/user-articles.service';
 import { ArticlesService } from '../articles/articles.service';
@@ -36,7 +37,7 @@ export class RssController {
     private getFeedTokenSecret(): string {
         const secret =
             this.configService.get<string>('RSS_FEED_TOKEN_SECRET') ??
-            this.configService.get<string>('CLERK_WEBHOOK_SECRET') ??
+            this.configService.get<string>('WORKOS_WEBHOOK_SECRET') ??
             '';
 
         if (!secret) {
@@ -46,16 +47,16 @@ export class RssController {
         return secret;
     }
 
-    private createFeedToken(clerkId: string): string {
-        return crypto.createHmac('sha256', this.getFeedTokenSecret()).update(clerkId).digest('hex');
+    private createFeedToken(authId: string): string {
+        return crypto.createHmac('sha256', this.getFeedTokenSecret()).update(authId).digest('hex');
     }
 
-    private isValidFeedToken(clerkId: string, token?: string): boolean {
+    private isValidFeedToken(authId: string, token?: string): boolean {
         if (!token) {
             return false;
         }
 
-        const expectedToken = this.createFeedToken(clerkId);
+        const expectedToken = this.createFeedToken(authId);
         const provided = Buffer.from(token);
         const expected = Buffer.from(expectedToken);
 
@@ -110,15 +111,15 @@ export class RssController {
         return location;
     }
 
-    @UseGuards(ClerkAuthGuard)
+    @UseGuards(AppAuthGuard)
     @Get('podcast/feed-url')
     async getCurrentUserPodcastFeedUrl(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Req() req: Request,
     ): Promise<{ url: string }> {
-        const clerkId = currentUser.clerkId;
-        const user = await this.usersService.findByClerkId(clerkId);
-        const isAdmin = currentUser.publicMetadata?.role === 'admin';
+        const authId = currentUser.authId;
+        const user = await this.usersService.findByAuthId(authId);
+        const isAdmin = isAdminProfile(currentUser, this.configService.get<string>('ADMIN_USER_IDS'));
 
         if (!user) {
             throw new NotFoundException('User not found.');
@@ -128,7 +129,7 @@ export class RssController {
             throw new ForbiddenException('Pro subscription required for podcast feed access.');
         }
 
-        const token = this.createFeedToken(clerkId);
+        const token = this.createFeedToken(authId);
         const forwardedProto = (req.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0]?.trim();
         const protocol = forwardedProto || req.protocol || 'http';
         const host = req.get('host');
@@ -140,23 +141,23 @@ export class RssController {
         const configuredBaseUrl =
             this.configService.get<string>('BACKEND_PUBLIC_URL')?.replace(/\/$/, '') || `${protocol}://${host}`;
         const apiBaseUrl = /\/api$/i.test(configuredBaseUrl) ? configuredBaseUrl : `${configuredBaseUrl}/api`;
-        const url = `${apiBaseUrl}/rss/podcast/${encodeURIComponent(clerkId)}.xml?token=${token}`;
+        const url = `${apiBaseUrl}/rss/podcast/${encodeURIComponent(authId)}.xml?token=${token}`;
 
         return { url };
     }
 
-    @Get('podcast/:clerkId.xml')
+    @Get('podcast/:authId.xml')
     async getPersonalPodcastFeed(
-        @Param('clerkId') clerkId: string,
+        @Param('authId') authId: string,
         @Query('token') token: string | undefined,
         @Res({ passthrough: false }) res: Response,
     ): Promise<void> {
-        if (!this.isValidFeedToken(clerkId, token)) {
+        if (!this.isValidFeedToken(authId, token)) {
             throw new ForbiddenException('Invalid or missing podcast feed token.');
         }
 
         // 1. Validate user exists
-        const user = await this.usersService.findByClerkId(clerkId);
+        const user = await this.usersService.findByAuthId(authId);
 
         if (!user || !user.isPro) {
             res.status(404).send('Feed not found or inactive subscription.');

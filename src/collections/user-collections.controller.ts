@@ -1,14 +1,14 @@
 import { Controller, Get, UnauthorizedException, UseGuards } from '@nestjs/common';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
 import { UsersService } from '../users/users.service';
 import { CollectionsService } from './collections.service';
 import { Collection } from './entities/collection.entity';
 
 /**
  */
-@UseGuards(ClerkAuthGuard)
+@UseGuards(AppAuthGuard)
 @Controller('users/me')
 export class UserCollectionsController {
     constructor(
@@ -17,8 +17,8 @@ export class UserCollectionsController {
     ) { }
 
     @Get('collections')
-    async findMyCollections(@CurrentUser() currentUser: ClerkUserProfile): Promise<Collection[]> {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+    async findMyCollections(@CurrentUser() currentUser: AuthUserProfile): Promise<Collection[]> {
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user?.id) {
             throw new UnauthorizedException('User not found.');
         }

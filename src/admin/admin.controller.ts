@@ -1,8 +1,9 @@
 import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Optional, Param, Post, Put, UseGuards } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
+import { isAdminProfile, isModeratorOrAdminProfile } from '../auth/auth.utils';
 import { ArticlesService } from '../articles/articles.service';
 import { BlockedDomainsService } from '../content-moderation/blocked-domains.service';
 import type { BlockedDomain } from '../content-moderation/entities/blocked-domain.entity';
@@ -11,7 +12,7 @@ import { UsersService } from '../users/users.service';
 import { FEATURE_FLAG_KEYS, FeatureFlagsService } from '../common/feature-flags/feature-flags.service';
 import { CreateBlockedDomainDto } from './dto/create-blocked-domain.dto';
 
-@UseGuards(ClerkAuthGuard)
+@UseGuards(AppAuthGuard)
 @Controller('admin')
 export class AdminController {
     constructor(
@@ -23,38 +24,34 @@ export class AdminController {
         @Optional() private readonly featureFlagsService?: FeatureFlagsService,
     ) { }
 
-    private isAdmin(currentUser: ClerkUserProfile): boolean {
-        return this.canSelectAiProvider(currentUser) || currentUser.publicMetadata?.role === 'moderator';
+    private isAdmin(currentUser: AuthUserProfile): boolean {
+        const adminIds = this.configService.get<string>('ADMIN_USER_IDS');
+        return isModeratorOrAdminProfile(currentUser, adminIds);
     }
 
-    private canSelectAiProvider(currentUser: ClerkUserProfile): boolean {
-        const adminClerkIds = this.configService
-            .get<string>('ADMIN_CLERK_IDS')
-            ?.split(',')
-            .map((id) => id.trim())
-            .filter(Boolean);
-        const role = currentUser.publicMetadata?.role;
-        return Boolean(adminClerkIds?.includes(currentUser.clerkId) || role === 'admin');
+    private canSelectAiProvider(currentUser: AuthUserProfile): boolean {
+        const adminIds = this.configService.get<string>('ADMIN_USER_IDS');
+        return isAdminProfile(currentUser, adminIds);
     }
 
-    private requireAdmin(currentUser: ClerkUserProfile): void {
+    private requireAdmin(currentUser: AuthUserProfile): void {
         if (!this.isAdmin(currentUser)) {
             throw new ForbiddenException('Admin access required');
         }
     }
 
     @Get('check-access')
-    checkAccess(@CurrentUser() currentUser: ClerkUserProfile) {
+    checkAccess(@CurrentUser() currentUser: AuthUserProfile) {
         return {
             isAdmin: this.isAdmin(currentUser),
             canSelectAiProvider: this.canSelectAiProvider(currentUser),
-            clerkId: currentUser.clerkId,
-            metadata: currentUser.publicMetadata,
+            authId: currentUser.authId,
+            role: currentUser.role,
         };
     }
 
     @Get('feature-flags')
-    async getFeatureFlags(@CurrentUser() currentUser: ClerkUserProfile) {
+    async getFeatureFlags(@CurrentUser() currentUser: AuthUserProfile) {
         this.requireAdmin(currentUser);
         if (!this.featureFlagsService) return [];
         return this.featureFlagsService.listAll();
@@ -62,7 +59,7 @@ export class AdminController {
 
     @Put('feature-flags/:key')
     async updateFeatureFlag(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('key') key: string,
         @Body() body: { value?: string },
     ) {
@@ -86,14 +83,14 @@ export class AdminController {
     }
 
     @Get('blocked-domains')
-    getBlockedDomains(@CurrentUser() currentUser: ClerkUserProfile): Promise<BlockedDomain[]> {
+    getBlockedDomains(@CurrentUser() currentUser: AuthUserProfile): Promise<BlockedDomain[]> {
         this.requireAdmin(currentUser);
         return this.blockedDomainsService.findAll();
     }
 
     @Post('blocked-domains')
     createBlockedDomain(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Body() body: CreateBlockedDomainDto,
     ): Promise<BlockedDomain> {
         this.requireAdmin(currentUser);
@@ -106,7 +103,7 @@ export class AdminController {
 
     @Delete('blocked-domains/:domain')
     async deleteBlockedDomain(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('domain') domain: string,
     ): Promise<void> {
         this.requireAdmin(currentUser);
@@ -114,19 +111,19 @@ export class AdminController {
     }
 
     @Get('users')
-    async getUsers(@CurrentUser() currentUser: ClerkUserProfile) {
+    async getUsers(@CurrentUser() currentUser: AuthUserProfile) {
         this.requireAdmin(currentUser);
         const users = await this.usersService.find({ order: { createdAt: 'DESC' } });
         return users.map((user) => ({
             id: user.id,
-            clerkId: user.clerkId,
+            authId: user.authId,
             hasProAccess: user.isPro,
             createdAt: user.createdAt,
         }));
     }
 
     @Get('stats')
-    async getStats(@CurrentUser() currentUser: ClerkUserProfile) {
+    async getStats(@CurrentUser() currentUser: AuthUserProfile) {
         this.requireAdmin(currentUser);
 
         const [blockedDomains, totalUsers, proUsers, totalArticles, queues] = await Promise.all([

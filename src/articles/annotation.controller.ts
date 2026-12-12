@@ -12,9 +12,9 @@ import {
     UseGuards,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
 import { UsersService } from '../users/users.service';
 import { assertAiEnabled } from '../users/ai-access.util';
 import { UserArticlesService } from './user-articles.service';
@@ -33,7 +33,7 @@ export interface ResurfacedHighlight {
 /**
  * directly on the `UserArticle.highlights` jsonb array.
  */
-@UseGuards(ClerkAuthGuard)
+@UseGuards(AppAuthGuard)
 @Controller('articles')
 export class AnnotationController {
     constructor(
@@ -46,9 +46,9 @@ export class AnnotationController {
 
     @Get('highlights/resurface')
     async resurfaceHighlights(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
     ): Promise<{ highlights: ResurfacedHighlight[] }> {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user?.id) {
             throw new UnauthorizedException('User not found.');
         }
@@ -101,7 +101,7 @@ export class AnnotationController {
     @Get(':id/highlights')
     async getHighlights(
         @Param('id') id: string,
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
     ): Promise<{ highlights: Highlight[] }> {
         const ua = await this.getUserArticle(currentUser, id);
         return { highlights: ua.highlights || [] };
@@ -111,7 +111,7 @@ export class AnnotationController {
     async createHighlight(
         @Param('id') id: string,
         @Body() body: { text: string; note?: string; color?: string },
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
     ): Promise<{ highlight: Highlight }> {
         const ua = await this.getUserArticle(currentUser, id);
 
@@ -136,7 +136,7 @@ export class AnnotationController {
         @Param('id') id: string,
         @Param('highlightId') highlightId: string,
         @Body() body: { note?: string; color?: string },
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
     ): Promise<{ highlight: Highlight }> {
         const ua = await this.getUserArticle(currentUser, id);
 
@@ -155,7 +155,7 @@ export class AnnotationController {
     async deleteHighlight(
         @Param('id') id: string,
         @Param('highlightId') highlightId: string,
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
     ): Promise<{ success: boolean }> {
         const ua = await this.getUserArticle(currentUser, id);
 
@@ -174,7 +174,7 @@ export class AnnotationController {
     async explainSelection(
         @Param('id') id: string,
         @Body() body: { text?: string },
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
     ): Promise<{ explanation: string }> {
         const selection = body?.text?.trim();
         if (!selection || selection.length < 2) {
@@ -184,7 +184,7 @@ export class AnnotationController {
             throw new BadRequestException('Please select 1,500 characters or fewer to explain.');
         }
 
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user?.id) {
             throw new UnauthorizedException('User not found.');
         }
@@ -216,8 +216,8 @@ export class AnnotationController {
         return { explanation: result.text.trim() };
     }
 
-    private async getUserArticle(currentUser: ClerkUserProfile, articleId: string) {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+    private async getUserArticle(currentUser: AuthUserProfile, articleId: string) {
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user?.id) {
             throw new UnauthorizedException('User not found.');
         }

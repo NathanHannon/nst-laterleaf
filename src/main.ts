@@ -7,8 +7,8 @@ import { RateLimitExceededFilter } from './common/rate-limit/rate-limit-exceeded
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
   // `rawBody: true` populates `req.rawBody` (the exact bytes received) on
-  // every request, needed by the Clerk webhook handler to verify the svix
-  // signature (JSON.stringify(req.body) would not byte-match what Clerk signed).
+  // every request, needed by the WorkOS webhook handler to verify the HMAC
+  // signature (JSON.stringify(req.body) would not byte-match what WorkOS signed).
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
   // The extension posts full article content + HTML, which blows past body-parser's 100kb default.
   app.useBodyParser('json', { limit: '5mb' });

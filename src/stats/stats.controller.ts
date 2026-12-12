@@ -1,7 +1,7 @@
 import { Controller, Get, InternalServerErrorException, Param, ParseIntPipe, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { UsersService } from '../users/users.service';
 import { ArticlesService } from '../articles/articles.service';
 import { UserArticlesService } from '../articles/user-articles.service';
@@ -27,7 +27,7 @@ const MONTH_NAMES = [
 
 /**
  */
-@UseGuards(ClerkAuthGuard)
+@UseGuards(AppAuthGuard)
 @Controller('stats')
 export class StatsController {
     constructor(
@@ -41,9 +41,9 @@ export class StatsController {
     @Get('wrapped/:year')
     async getWrappedStats(
         @Param('year', ParseIntPipe) year: number,
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
     ): Promise<WrappedStats> {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user?.id) {
             throw new InternalServerErrorException('User not found');
         }

@@ -1,7 +1,7 @@
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
 import { UsersService } from '../users/users.service';
 import { isAiEnabled } from '../users/ai-access.util';
 import { GenAiService } from '../genai/gen-ai.service';
@@ -33,7 +33,7 @@ interface LibrarySearchItem {
     distance: number;
 }
 
-@UseGuards(ClerkAuthGuard)
+@UseGuards(AppAuthGuard)
 @Controller('search')
 export class LibrarySearchController {
     constructor(
@@ -47,12 +47,12 @@ export class LibrarySearchController {
     async search(
         @Query('q') rawQuery: string,
         @Query('mode') mode: string,
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
     ): Promise<{ results: Array<Omit<LibrarySearchItem, 'distance'>> }> {
         const query = rawQuery?.trim();
         if (!query) return { results: [] };
 
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user?.id) return { results: [] };
 
         let results: LibrarySearchItem[];

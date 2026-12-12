@@ -18,6 +18,7 @@ import { UserFeed } from '../feeds/entities/user-feed.entity';
 import { CuratedFeed } from '../feeds/entities/curated-feed.entity';
 import { CuratedArticle } from '../feeds/entities/curated-article.entity';
 import { FeatureFlag } from '../common/feature-flags/feature-flag.entity';
+import { ExtensionAuthToken } from '../auth/entities/extension-auth-token.entity';
 
 /**
  * Resolves the SSL config for the database connection.
@@ -57,7 +58,7 @@ export function buildTypeOrmConfig(
         password: configService.get<string>('DATABASE_PASSWORD'),
         database: configService.get<string>('DATABASE_NAME'),
         ssl: buildSslConfig(configService),
-        entities: [User, Article, UserArticle, ArticleChunks, Collection, ArticleCollection, Tag, UserArticleTag, BlockedDomain, Feed, FeedArticle, UserFeed, CuratedFeed, CuratedArticle, FeatureFlag],
+        entities: [User, Article, UserArticle, ArticleChunks, Collection, ArticleCollection, Tag, UserArticleTag, BlockedDomain, Feed, FeedArticle, UserFeed, CuratedFeed, CuratedArticle, FeatureFlag, ExtensionAuthToken],
         // Schema is migration-managed; keep synchronize disabled.
         synchronize: false,
     };

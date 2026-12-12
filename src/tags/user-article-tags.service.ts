@@ -47,7 +47,7 @@ export class UserArticleTagsService {
 
     /**
      * Bulk-deletes all tag links for the given UserArticle ids. Used by the
-     * Clerk `user.deleted` webhook handler's cascade cleanup.
+     * WorkOS `user.deleted` webhook handler's cascade cleanup.
      */
     async deleteByUserArticleIds(userArticleIds: string[]): Promise<void> {
         if (userArticleIds.length === 0) return;

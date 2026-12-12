@@ -12,8 +12,8 @@ These instructions apply to the NestJS backend in this repository, especially fi
 ## Backend conventions
 - Use TypeScript with explicit types and avoid unnecessary any usage.
 - Follow the existing style in this codebase: 4-space indentation, single quotes, semicolons, and straightforward class-based implementations.
-- Keep authentication and authorization patterns consistent with the existing Clerk-based setup. Use ClerkAuthGuard and CurrentUser where appropriate.
-- When working with user-scoped routes, resolve the internal user via the users service and the Clerk user id rather than assuming direct access.
+- Keep authentication and authorization patterns consistent with the existing WorkOS-based setup. Use AppAuthGuard and CurrentUser where appropriate.
+- When working with user-scoped routes, resolve the internal user via the users service and the external auth id (`authId`) rather than assuming direct access.
 - For persistence, use the existing TypeORM + service abstraction pattern. When a feature needs PostgreSQL-specific behavior such as pgvector, keep the SQL explicit and document the reason in comments when the logic is non-obvious.
 
 ## Service and module guidance

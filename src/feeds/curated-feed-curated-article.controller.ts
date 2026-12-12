@@ -1,8 +1,9 @@
 import { Body, Controller, ForbiddenException, Get, Param, Post, UseGuards } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
+import { isModeratorOrAdminProfile } from '../auth/auth.utils';
 import { CuratedArticlesService } from './curated-articles.service';
 import { CuratedArticle } from './entities/curated-article.entity';
 
@@ -15,7 +16,7 @@ import { CuratedArticle } from './entities/curated-article.entity';
  * uses these (curated articles are populated by the fetch cron, not
  * manually edited in bulk), so they are not reproduced here.
  */
-@UseGuards(ClerkAuthGuard)
+@UseGuards(AppAuthGuard)
 @Controller('curated-feeds/:id/curated-articles')
 export class CuratedFeedCuratedArticleController {
     constructor(
@@ -23,21 +24,16 @@ export class CuratedFeedCuratedArticleController {
         private readonly configService: ConfigService,
     ) { }
 
-    private requireAdmin(currentUser: ClerkUserProfile): void {
-        const adminClerkIds = this.configService.get<string>('ADMIN_CLERK_IDS')?.split(',');
-        if (adminClerkIds?.includes(currentUser.clerkId)) {
-            return;
-        }
-
-        const role = currentUser.publicMetadata?.role;
-        if (role !== 'admin' && role !== 'moderator') {
+    private requireAdmin(currentUser: AuthUserProfile): void {
+        const adminIds = this.configService.get<string>('ADMIN_USER_IDS');
+        if (!isModeratorOrAdminProfile(currentUser, adminIds)) {
             throw new ForbiddenException('Admin access required');
         }
     }
 
     @Get()
     async find(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') feedId: string,
     ): Promise<CuratedArticle[]> {
         this.requireAdmin(currentUser);
@@ -46,7 +42,7 @@ export class CuratedFeedCuratedArticleController {
 
     @Post()
     async create(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') feedId: string,
         @Body() body: Omit<CuratedArticle, 'id' | 'feedId'>,
     ): Promise<CuratedArticle> {

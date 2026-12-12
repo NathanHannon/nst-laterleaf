@@ -175,11 +175,11 @@ describe('RecommendationController', () => {
 
         const controller = new RecommendationController(
             { generateForUser, getPopularArticles } as unknown as RecommendationService,
-            { findByClerkId: jest.fn().mockResolvedValue({ id: 'u1' }) } as unknown as UsersService,
+            { findByAuthId: jest.fn().mockResolvedValue({ id: 'u1' }) } as unknown as UsersService,
             { findAllForUser: jest.fn().mockResolvedValue([{ id: 'ua-1', articleId: 'a-1' }]) } as unknown as UserArticlesService,
         );
 
-        const response = await controller.getRecommendations({}, { clerkId: 'clerk-1' } as any);
+        const response = await controller.getRecommendations({}, { authId: 'user-1' } as any);
         expect(generateForUser).toHaveBeenCalledTimes(1);
         expect(getPopularArticles).toHaveBeenCalledTimes(1);
         expect(response.type).toBe('popular');

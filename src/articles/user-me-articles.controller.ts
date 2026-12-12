@@ -1,7 +1,7 @@
 import { Controller, Get, Post, UnauthorizedException, UseGuards } from '@nestjs/common';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
 import { UsersService } from '../users/users.service';
 import { assertAiEnabled } from '../users/ai-access.util';
 import { JobQueueService } from '../jobs/job-queue.service';
@@ -14,7 +14,7 @@ import { Article } from './entities/article.entity';
  * Article rows (no bookmark/archive/summary status merged in), matching
  * the original hasMany-through relation behavior.
  */
-@UseGuards(ClerkAuthGuard)
+@UseGuards(AppAuthGuard)
 @Controller('users/me')
 export class UserMeArticlesController {
     constructor(
@@ -25,8 +25,8 @@ export class UserMeArticlesController {
     ) { }
 
     @Get('articles')
-    async findMyArticles(@CurrentUser() currentUser: ClerkUserProfile): Promise<Article[]> {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+    async findMyArticles(@CurrentUser() currentUser: AuthUserProfile): Promise<Article[]> {
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user?.id) {
             throw new UnauthorizedException('User not found.');
         }
@@ -40,13 +40,13 @@ export class UserMeArticlesController {
     }
 
     @Get('ai-indexing-status')
-    async getAiIndexingStatus(@CurrentUser() currentUser: ClerkUserProfile): Promise<{
+    async getAiIndexingStatus(@CurrentUser() currentUser: AuthUserProfile): Promise<{
         aiEnabled: boolean;
         unindexedCount: number;
         unindexedArticles: number;
         unindexedDocuments: number;
     }> {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user?.id) {
             throw new UnauthorizedException('User not found.');
         }
@@ -59,11 +59,11 @@ export class UserMeArticlesController {
     }
 
     @Post('ai-index-backfill')
-    async triggerAiIndexBackfill(@CurrentUser() currentUser: ClerkUserProfile): Promise<{
+    async triggerAiIndexBackfill(@CurrentUser() currentUser: AuthUserProfile): Promise<{
         queued: boolean;
         unindexedCount: number;
     }> {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user?.id) {
             throw new UnauthorizedException('User not found.');
         }

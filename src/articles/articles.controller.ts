@@ -26,9 +26,10 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ConfigService } from '@nestjs/config';
 import type { Response } from 'express';
 import { FindOptionsWhere } from 'typeorm';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
+import { hasProOrAdminAccess, isAdminProfile } from '../auth/auth.utils';
 import { UsersService } from '../users/users.service';
 import { assertAiEnabled, isAiEnabled } from '../users/ai-access.util';
 import { User } from '../users/entities/user.entity';
@@ -141,7 +142,7 @@ const RATE_LIMITS = {
     ],
 } as const;
 
-@UseGuards(ClerkAuthGuard)
+@UseGuards(AppAuthGuard)
 @Controller('articles')
 export class ArticlesController {
     private readonly logger = new Logger(ArticlesController.name);
@@ -161,7 +162,7 @@ export class ArticlesController {
     ) { }
 
     private resolveProviderPreference(
-        currentUser: ClerkUserProfile,
+        currentUser: AuthUserProfile,
         hasProAccess: boolean,
         provider?: string,
     ): GenerationProviderName | undefined {
@@ -170,19 +171,16 @@ export class ArticlesController {
             throw new BadRequestException('Unsupported generation provider');
         }
 
-        const adminClerkIds = this.configService
-            .get<string>('ADMIN_CLERK_IDS')
-            ?.split(',')
-            .map((id) => id.trim());
-        const isAdmin = adminClerkIds?.includes(currentUser.clerkId) || currentUser.publicMetadata?.role === 'admin';
+        const adminUserIds = this.configService?.get<string>('ADMIN_USER_IDS');
+        const isAdmin = isAdminProfile(currentUser, adminUserIds);
         if (!isAdmin && !hasProAccess) {
             throw new ForbiddenException('Provider preference is restricted to Pro users');
         }
         return provider;
     }
 
-    private async getUserId(currentUser: ClerkUserProfile): Promise<string> {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+    private async getUserId(currentUser: AuthUserProfile): Promise<string> {
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user?.id) {
             throw new UnauthorizedException('User not found.');
         }
@@ -261,36 +259,34 @@ export class ArticlesController {
     }
 
     /**
-     * Resolves the full authenticated user + Pro-access + tier metadata,
-     * mirroring `ArticleController.getAuthenticatedUser` in lb-laterleaf.
-     * The database's `isPro` flag is the source of truth; an admin role in
-     * Clerk's publicMetadata is an override.
+     * Resolves the full authenticated user + Pro-access + tier metadata.
+     * The database's `isPro` flag is the source of truth; admin access
+     * (via ADMIN_USER_IDS or JWT admin role) acts as an override.
      */
-    private async getAuthContext(currentUser: ClerkUserProfile): Promise<{
+    private async getAuthContext(currentUser: AuthUserProfile): Promise<{
         user: User;
         hasProAccess: boolean;
         metadata: {
             tier: 'pro' | 'free';
-            pla: string;
             features: string[];
             accessReason: string;
             rawToken: Record<string, unknown>;
         };
     }> {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user?.id) {
             throw new UnauthorizedException('User not found.');
         }
 
-        const publicMetadata = currentUser.publicMetadata || {};
+        const adminUserIds = this.configService?.get<string>('ADMIN_USER_IDS');
         const rawToken = currentUser.rawToken || {};
-        const plaField = (rawToken.pla as string) || 'u:free_user';
-        const features = publicMetadata.features || [];
+        const features = currentUser.featureFlags || [];
+        const isAdmin = isAdminProfile(currentUser, adminUserIds);
 
-        const hasProAccess = user.isPro || publicMetadata.role === 'admin';
+        const hasProAccess = hasProOrAdminAccess(user.isPro, currentUser, adminUserIds);
         const accessReason = user.isPro
             ? 'database: isPro=true'
-            : publicMetadata.role === 'admin'
+            : isAdmin
                 ? 'admin role override'
                 : 'not pro';
 
@@ -299,7 +295,7 @@ export class ArticlesController {
         return {
             user,
             hasProAccess,
-            metadata: { tier, pla: plaField, features, accessReason, rawToken },
+            metadata: { tier, features, accessReason, rawToken },
         };
     }
 
@@ -614,7 +610,7 @@ export class ArticlesController {
 
     @Post(':id/bookmark')
     async toggleBookmarkById(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
     ): Promise<void> {
         const userId = await this.getUserId(currentUser);
@@ -635,7 +631,7 @@ export class ArticlesController {
 
     @Post(':id/like')
     async toggleLikeById(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
     ): Promise<void> {
         const userId = await this.getUserId(currentUser);
@@ -652,7 +648,7 @@ export class ArticlesController {
      */
     @Post(':id/save')
     async saveToLibrary(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
     ): Promise<Article> {
         const userId = await this.getUserId(currentUser);
@@ -709,7 +705,7 @@ export class ArticlesController {
     @UseGuards(TurnstileGuard)
     @TurnstileAction('article-import')
     async import(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Body() body: {
             url: string;
             fallbackTitle?: string;
@@ -981,7 +977,7 @@ export class ArticlesController {
      */
     @Post('from-extension')
     async createFromExtension(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Body()
         payload: {
             url: string;
@@ -1199,7 +1195,7 @@ export class ArticlesController {
     @UseGuards(TurnstileGuard)
     @TurnstileAction('article-import')
     async savePastedText(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Body() body: { content?: string; title?: string; replaceUserArticleId?: string; indexForAi?: boolean },
     ): Promise<ArticleWithStatus> {
         const content = body.content?.trim();
@@ -1280,7 +1276,7 @@ export class ArticlesController {
         }),
     )
     async uploadPdf(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @UploadedFile() file: Express.Multer.File | undefined,
         @Body('title') rawTitle?: string,
         @Body('replaceUserArticleId') rawReplaceUserArticleId?: string,
@@ -1407,7 +1403,7 @@ export class ArticlesController {
 
     @Get()
     async find(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Query('filter') filter?: string,
     ): Promise<Array<ArticleWithStatus | Record<string, unknown>>> {
         const userId = await this.getUserId(currentUser);
@@ -1496,7 +1492,7 @@ export class ArticlesController {
 
     @Get(':id')
     async findById(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
     ): Promise<ArticleWithStatus> {
         const userId = await this.getUserId(currentUser);
@@ -1571,7 +1567,7 @@ export class ArticlesController {
 
     @Get(':id/related')
     async findRelated(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
         @Query('limit') limitParam?: string,
     ) {
@@ -1615,7 +1611,7 @@ export class ArticlesController {
 
     @Post(':id/archive')
     async archiveById(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
     ): Promise<void> {
         const userId = await this.getUserId(currentUser);
@@ -1627,7 +1623,7 @@ export class ArticlesController {
 
     @Delete(':id')
     async deleteById(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
     ): Promise<void> {
         const userId = await this.getUserId(currentUser);
@@ -1666,7 +1662,7 @@ export class ArticlesController {
      */
     @Post(':id/summarize')
     async summarizeArticle(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
         @Query('force') force?: string,
         @Query('usePro') _usePro?: string,
@@ -1784,7 +1780,7 @@ export class ArticlesController {
 
     @Delete(':id/summary')
     async deleteSummary(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
     ): Promise<void> {
         const { user } = await this.getAuthContext(currentUser);
@@ -1801,7 +1797,7 @@ export class ArticlesController {
      */
     @Get(':id/audio')
     async generateArticleAudio(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
         @Res({ passthrough: false }) res: Response,
         @Query('voice') voice?: 'Puck' | 'Charon' | 'Kore' | 'Fenrir',
@@ -1917,7 +1913,7 @@ export class ArticlesController {
      */
     @Get(':id/summary/audio')
     async generateSummaryAudio(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
         @Res({ passthrough: false }) res: Response,
         @Query('voice') voice?: 'Puck' | 'Charon' | 'Kore' | 'Fenrir',
@@ -1963,7 +1959,7 @@ export class ArticlesController {
      */
     @Get(':id/podcast-audio')
     async generatePodcastAudio(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
         @Query('duration') duration?: 'short' | 'medium' | 'long',
         @Query('style') style?: 'casual' | 'professional' | 'educational',
@@ -2063,7 +2059,7 @@ export class ArticlesController {
 
     @Delete(':id/podcast-audio')
     async deletePodcastAudio(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
     ): Promise<void> {
         const { user, hasProAccess } = await this.getAuthContext(currentUser);
@@ -2122,7 +2118,7 @@ export class ArticlesController {
 
     @Get(':id/podcast-download')
     async downloadPodcast(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
         @Res({ passthrough: false }) res: Response,
     ): Promise<void> {
@@ -2160,7 +2156,7 @@ export class ArticlesController {
 
     @Get(':id/podcast-status')
     async getPodcastStatus(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Param('id') id: string,
     ): Promise<{
         hasAudio: boolean;

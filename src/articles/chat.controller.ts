@@ -10,9 +10,10 @@ import {
     UnauthorizedException,
     UseGuards,
 } from '@nestjs/common';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
+import { hasProOrAdminAccess } from '../auth/auth.utils';
 import { UsersService } from '../users/users.service';
 import { assertAiEnabled } from '../users/ai-access.util';
 import { User } from '../users/entities/user.entity';
@@ -26,7 +27,7 @@ import type { ChatMessage } from './entities/user-article.entity';
 
 /**
  */
-@UseGuards(ClerkAuthGuard)
+@UseGuards(AppAuthGuard)
 @Controller('articles')
 export class ChatController {
     constructor(
@@ -39,15 +40,14 @@ export class ChatController {
     ) { }
 
     private async getAuthenticatedUser(
-        currentUser: ClerkUserProfile,
+        currentUser: AuthUserProfile,
     ): Promise<{ user: User; hasProAccess: boolean }> {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+        const user = await this.usersService.findByAuthId(currentUser.authId);
         if (!user?.id) {
             throw new UnauthorizedException('User not found.');
         }
 
-        const publicMetadata = currentUser.publicMetadata || {};
-        const hasProAccess = user.isPro || publicMetadata.role === 'admin';
+        const hasProAccess = hasProOrAdminAccess(user.isPro, currentUser);
 
         return { user, hasProAccess };
     }
@@ -55,7 +55,7 @@ export class ChatController {
     @Get(':id/chat')
     async getChatHistory(
         @Param('id') id: string,
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
     ): Promise<{ chatHistory: ChatMessage[] }> {
         const { user } = await this.getAuthenticatedUser(currentUser);
 
@@ -76,7 +76,7 @@ export class ChatController {
     async chatWithArticle(
         @Param('id') id: string,
         @Body() body: { message: string },
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
     ): Promise<{ response: string; chatHistory: ChatMessage[] }> {
         const { user, hasProAccess } = await this.getAuthenticatedUser(currentUser);
         assertAiEnabled(user);
@@ -213,7 +213,7 @@ User: ${body.message}`;
     @Post(':id/chat/clear')
     async clearChatHistory(
         @Param('id') id: string,
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
     ): Promise<{ success: boolean }> {
         const { user } = await this.getAuthenticatedUser(currentUser);
 

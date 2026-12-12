@@ -52,7 +52,7 @@ describe('RevenuecatWebhookController', () => {
                 subscriptionStatus: 'active',
                 subscriptionExpiration: new Date(futureIso),
             },
-            { clerkId: 'user_rc_1' },
+            { authId: 'user_rc_1' },
         );
     });
 
@@ -79,7 +79,7 @@ describe('RevenuecatWebhookController', () => {
                 subscriptionStatus: 'inactive',
                 subscriptionExpiration: undefined,
             },
-            { clerkId: 'user_rc_2' },
+            { authId: 'user_rc_2' },
         );
     });
 
@@ -112,7 +112,7 @@ describe('RevenuecatWebhookController', () => {
                 subscriptionStatus: 'canceled',
                 subscriptionExpiration: new Date(futureIso),
             },
-            { clerkId: 'user_rc_3' },
+            { authId: 'user_rc_3' },
         );
     });
 });

@@ -13,9 +13,9 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
 import { UsersService } from '../users/users.service';
 import { RateLimitService } from '../common/rate-limit/rate-limit.service';
 import { McpService } from './mcp.service';
@@ -91,12 +91,12 @@ export class McpController {
     }
 
     @Get('status')
-    @UseGuards(ClerkAuthGuard)
+    @UseGuards(AppAuthGuard)
     async getStatus(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Req() req: Request,
     ): Promise<{ configured: boolean; endpointUrl: string }> {
-        const user = await this.usersService.findByClerkIdOrThrow(currentUser.clerkId);
+        const user = await this.usersService.findByAuthIdOrThrow(currentUser.authId);
         const withHash = await this.usersService.findByIdWithMcpTokenHash(user.id);
         return {
             configured: Boolean(withHash?.mcpTokenHash),
@@ -105,12 +105,12 @@ export class McpController {
     }
 
     @Post('token')
-    @UseGuards(ClerkAuthGuard)
+    @UseGuards(AppAuthGuard)
     async rotateToken(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Req() req: Request,
     ): Promise<{ token: string; endpointUrl: string }> {
-        const user = await this.usersService.findByClerkIdOrThrow(currentUser.clerkId);
+        const user = await this.usersService.findByAuthIdOrThrow(currentUser.authId);
         const { token, hash } = generateMcpToken(user.id);
         await this.usersService.setMcpTokenHash(user.id, hash);
         return {
@@ -120,10 +120,10 @@ export class McpController {
     }
 
     @Delete('token')
-    @UseGuards(ClerkAuthGuard)
+    @UseGuards(AppAuthGuard)
     @HttpCode(HttpStatus.NO_CONTENT)
-    async revokeToken(@CurrentUser() currentUser: ClerkUserProfile): Promise<void> {
-        const user = await this.usersService.findByClerkIdOrThrow(currentUser.clerkId);
+    async revokeToken(@CurrentUser() currentUser: AuthUserProfile): Promise<void> {
+        const user = await this.usersService.findByAuthIdOrThrow(currentUser.authId);
         await this.usersService.setMcpTokenHash(user.id, null);
     }
 

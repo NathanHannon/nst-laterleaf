@@ -1,9 +1,9 @@
 import { ImportController } from './import.controller';
 
 describe('ImportController.parseImportFile', () => {
-    const clerkUser = { clerkId: 'clerk_1' } as any;
+    const authUser = { authId: 'user_1' } as any;
     const controller = new ImportController(
-        { findByClerkId: jest.fn().mockResolvedValue({ id: 'user-1' }) } as any,
+        { findByAuthId: jest.fn().mockResolvedValue({ id: 'user-1' }) } as any,
         {} as any,
         {} as any,
         {} as any,
@@ -17,7 +17,7 @@ describe('ImportController.parseImportFile', () => {
             '"Duplicate",https://example.com/essay/,1700000001,ai,unread',
         ].join('\n');
 
-        const res = await controller.parseImportFile({ content: csv, format: 'csv' }, clerkUser);
+        const res = await controller.parseImportFile({ content: csv, format: 'csv' }, authUser);
         expect(res.source).toBe('Pocket');
         expect(res.total).toBe(1);
         expect(res.bookmarks[0]).toMatchObject({
@@ -37,7 +37,7 @@ describe('ImportController.parseImportFile', () => {
             },
         ]);
 
-        const res = await controller.parseImportFile({ content: json, format: 'json' }, clerkUser);
+        const res = await controller.parseImportFile({ content: json, format: 'json' }, authUser);
         expect(res.source).toBe('Omnivore');
         expect(res.total).toBe(1);
         expect(res.bookmarks[0].tags).toEqual(['systems', 'databases']);
@@ -49,7 +49,7 @@ describe('ImportController.parseImportFile', () => {
             'https://blog.example.com/post,"Reader Post",Jane,article,"reading,tech",2026-01-10',
         ].join('\n');
 
-        const res = await controller.parseImportFile({ content: csv, format: 'csv' }, clerkUser);
+        const res = await controller.parseImportFile({ content: csv, format: 'csv' }, authUser);
         expect(res.source).toBe('Readwise Reader');
         expect(res.total).toBe(1);
         expect(res.bookmarks[0].tags).toEqual(['reading', 'tech']);
@@ -62,7 +62,7 @@ describe('ImportController.parseImportFile', () => {
 <DT><A HREF="javascript:void(0)">Bookmarklet</A>
 </DL>`;
 
-        const res = await controller.parseImportFile({ content: html, format: 'html' }, clerkUser);
+        const res = await controller.parseImportFile({ content: html, format: 'html' }, authUser);
         expect(res.source).toBe('Browser Bookmarks');
         expect(res.total).toBe(1);
         expect(res.bookmarks[0].title).toBe('HN Thread');

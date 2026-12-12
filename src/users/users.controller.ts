@@ -3,16 +3,16 @@ import {
     Controller,
     ForbiddenException,
     Get,
-    NotFoundException,
     Patch,
     Post,
     Query,
     UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
+import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
+import { isAdminProfile, isModeratorOrAdminProfile } from '../auth/auth.utils';
 import { UsersService } from './users.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdatePreferencesDto } from './dto/update-preferences.dto';
@@ -23,9 +23,7 @@ import { User } from './entities/user.entity';
 const DEFAULT_BASIC_CREDITS_LIMIT = 50;
 const DEFAULT_PRO_CREDITS_LIMIT = 5;
 
-/**
- */
-@UseGuards(ClerkAuthGuard)
+@UseGuards(AppAuthGuard)
 @Controller('users')
 export class UsersController {
     constructor(
@@ -33,30 +31,19 @@ export class UsersController {
         private readonly configService: ConfigService,
     ) { }
 
-    private requireAdmin(currentUser: ClerkUserProfile): void {
-        const adminClerkIds = this.configService
-            .get<string>('ADMIN_CLERK_IDS')
-            ?.split(',');
-
-        if (adminClerkIds?.includes(currentUser.clerkId)) {
-            return;
-        }
-
-        const role = currentUser.publicMetadata?.role;
-        if (role !== 'admin' && role !== 'moderator') {
+    private requireAdmin(currentUser: AuthUserProfile): void {
+        const adminIds = this.configService.get<string>('ADMIN_USER_IDS');
+        if (!isModeratorOrAdminProfile(currentUser, adminIds)) {
             throw new ForbiddenException('Admin access required');
         }
     }
 
     @Get('me')
-    async getCurrentUser(@CurrentUser() currentUser: ClerkUserProfile) {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
-        if (!user) {
-            throw new NotFoundException('User not found');
-        }
-
-        const hasProAccess =
-            user.isPro || currentUser.publicMetadata?.role === 'admin';
+    async getCurrentUser(@CurrentUser() currentUser: AuthUserProfile) {
+        const user = await this.usersService.findOrProvisionByAuthId(currentUser.authId);
+        const adminIds = this.configService.get<string>('ADMIN_USER_IDS');
+        const isAdmin = isAdminProfile(currentUser, adminIds);
+        const hasProAccess = user.isPro || isAdmin;
         const tier = hasProAccess ? 'pro' : 'free';
         const basicCreditsLimit = this.configService.get<number>('BASIC_CREDITS_LIMIT') ?? DEFAULT_BASIC_CREDITS_LIMIT;
         const proCreditsLimit = this.configService.get<number>('PRO_CREDITS_LIMIT') ?? DEFAULT_PRO_CREDITS_LIMIT;
@@ -84,12 +71,12 @@ export class UsersController {
             needsReset,
         };
 
-        return { user, hasProAccess, tier, credits };
+        return { user, hasProAccess, isAdmin, tier, credits };
     }
 
     @Post()
     async create(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Body() dto: CreateUserDto,
     ) {
         this.requireAdmin(currentUser);
@@ -98,7 +85,7 @@ export class UsersController {
 
     @Get('count')
     async count(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Query('where') where?: string,
     ) {
         this.requireAdmin(currentUser);
@@ -110,7 +97,7 @@ export class UsersController {
 
     @Get()
     async find(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Query('filter') filter?: string,
     ) {
         this.requireAdmin(currentUser);
@@ -120,7 +107,7 @@ export class UsersController {
 
     @Patch()
     async updateAll(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Body() dto: UpdateUserDto,
         @Query('where') where?: string,
     ) {
@@ -133,23 +120,25 @@ export class UsersController {
 
     @Patch('me/preferences')
     async updatePreferences(
-        @CurrentUser() currentUser: ClerkUserProfile,
+        @CurrentUser() currentUser: AuthUserProfile,
         @Body() dto: UpdatePreferencesDto,
     ): Promise<void> {
-        await this.usersService.updatePreferences(currentUser.clerkId, dto);
+        await this.usersService.findOrProvisionByAuthId(currentUser.authId);
+        await this.usersService.updatePreferences(currentUser.authId, dto);
     }
 
     @Post('me/demote')
-    async demoteSelf(@CurrentUser() currentUser: ClerkUserProfile): Promise<void> {
-        await this.usersService.demote(currentUser.clerkId);
+    async demoteSelf(@CurrentUser() currentUser: AuthUserProfile): Promise<void> {
+        await this.usersService.demote(currentUser.authId);
     }
 
     @Get('me/status')
-    async getMyStatus(@CurrentUser() currentUser: ClerkUserProfile) {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+    async getMyStatus(@CurrentUser() currentUser: AuthUserProfile) {
+        const user = await this.usersService.findOrProvisionByAuthId(currentUser.authId);
+        const adminIds = this.configService.get<string>('ADMIN_USER_IDS');
         return {
-            isPro: user?.isPro ?? false,
-            aiEnabled: user?.aiEnabled ?? true,
+            isPro: user.isPro || isAdminProfile(currentUser, adminIds),
+            aiEnabled: user.aiEnabled ?? true,
         };
     }
 }
