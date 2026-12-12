@@ -3,7 +3,6 @@ import {
     Controller,
     ForbiddenException,
     Get,
-    NotFoundException,
     Patch,
     Post,
     Query,
@@ -13,6 +12,7 @@ import { ConfigService } from '@nestjs/config';
 import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import { isAdminClerkId } from '../auth/admin.utils';
 import { UsersService } from './users.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdatePreferencesDto } from './dto/update-preferences.dto';
@@ -50,13 +50,14 @@ export class UsersController {
 
     @Get('me')
     async getCurrentUser(@CurrentUser() currentUser: ClerkUserProfile) {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
-        if (!user) {
-            throw new NotFoundException('User not found');
-        }
+        const user = await this.usersService.findOrProvisionByClerkId(currentUser.clerkId);
 
-        const hasProAccess =
-            user.isPro || currentUser.publicMetadata?.role === 'admin';
+        const isAdmin =
+            isAdminClerkId(
+                currentUser.clerkId,
+                this.configService.get<string>('ADMIN_CLERK_IDS'),
+            ) || currentUser.publicMetadata?.role === 'admin';
+        const hasProAccess = user.isPro || isAdmin;
         const tier = hasProAccess ? 'pro' : 'free';
         const basicCreditsLimit = this.configService.get<number>('BASIC_CREDITS_LIMIT') ?? DEFAULT_BASIC_CREDITS_LIMIT;
         const proCreditsLimit = this.configService.get<number>('PRO_CREDITS_LIMIT') ?? DEFAULT_PRO_CREDITS_LIMIT;
@@ -146,9 +147,14 @@ export class UsersController {
 
     @Get('me/status')
     async getMyStatus(@CurrentUser() currentUser: ClerkUserProfile) {
-        const user = await this.usersService.findByClerkId(currentUser.clerkId);
+        const user = await this.usersService.findOrProvisionByClerkId(currentUser.clerkId);
+        const isAdmin =
+            isAdminClerkId(
+                currentUser.clerkId,
+                this.configService.get<string>('ADMIN_CLERK_IDS'),
+            ) || currentUser.publicMetadata?.role === 'admin';
         return {
-            isPro: user?.isPro ?? false,
+            isPro: Boolean(user?.isPro || isAdmin),
             aiEnabled: user?.aiEnabled ?? true,
         };
     }

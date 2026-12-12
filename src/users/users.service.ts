@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
     FindOptionsWhere,
@@ -6,14 +6,20 @@ import {
     Repository,
 } from 'typeorm';
 import { User } from './entities/user.entity';
+import { Collection } from '../collections/entities/collection.entity';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdatePreferencesDto } from './dto/update-preferences.dto';
 
 @Injectable()
 export class UsersService {
+    private readonly inFlightProvisions = new Map<string, Promise<User>>();
+
     constructor(
         @InjectRepository(User)
         private readonly usersRepository: Repository<User>,
+        @Optional()
+        @InjectRepository(Collection)
+        private readonly collectionsRepository?: Repository<Collection>,
     ) { }
 
     findByClerkId(clerkId: string): Promise<User | null> {
@@ -34,6 +40,61 @@ export class UsersService {
             throw new NotFoundException('User not found');
         }
         return user;
+    }
+
+    /**
+     * Returns the local user record for `clerkId`, provisioning it (along with
+     * the default `Archive` collection) on first sight so local dev without a
+     * webhook tunnel — and brand-new production sign-ups before Clerk's
+     * `user.created` webhook arrives — never fail with 404.
+     */
+    async findOrProvisionByClerkId(clerkId: string): Promise<User> {
+        const existing = await this.findByClerkId(clerkId);
+        if (existing) {
+            return existing;
+        }
+
+        const inFlight = this.inFlightProvisions.get(clerkId);
+        if (inFlight) {
+            return inFlight;
+        }
+
+        const provisionPromise = (async () => {
+            try {
+                const rechecked = await this.findByClerkId(clerkId);
+                if (rechecked) {
+                    return rechecked;
+                }
+
+                const created = await this.create({ clerkId, isPro: false });
+                if (created?.id && this.collectionsRepository) {
+                    const existingArchive = await this.collectionsRepository.findOne({
+                        where: { userId: created.id, name: 'Archive' },
+                    });
+                    if (!existingArchive) {
+                        await this.collectionsRepository.save(
+                            this.collectionsRepository.create({
+                                name: 'Archive',
+                                description: 'A collection for your archived articles.',
+                                userId: created.id,
+                            }),
+                        );
+                    }
+                }
+                return created;
+            } catch (err) {
+                const raced = await this.findByClerkId(clerkId);
+                if (raced) {
+                    return raced;
+                }
+                throw err;
+            } finally {
+                this.inFlightProvisions.delete(clerkId);
+            }
+        })();
+
+        this.inFlightProvisions.set(clerkId, provisionPromise);
+        return provisionPromise;
     }
 
     create(dto: CreateUserDto): Promise<User> {

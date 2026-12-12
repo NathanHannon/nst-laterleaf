@@ -61,6 +61,11 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
     }
 
     async start(): Promise<void> {
+        if (process.env.DISABLE_JOB_WORKERS === 'true') {
+            this.logger.log('DISABLE_JOB_WORKERS=true — skipping pg-boss worker registration.');
+            return;
+        }
+
         // Ensure the queue service (pg-boss) is fully started before registering workers.
         // pg-boss start() is idempotent — safe to call again even if already started.
         await this.jobQueueService.start();
@@ -69,7 +74,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
 
         await boss.work<SummaryJobData>(
             'summary-pro',
-            { localConcurrency: 2, pollingIntervalSeconds: 0.5 },
+            { localConcurrency: 2, pollingIntervalSeconds: 2 },
             async (jobs: Job<SummaryJobData>[]) => {
                 for (const job of jobs) await this.processSummaryJob(job.data);
             },
@@ -77,17 +82,16 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
 
         await boss.work<AudioJobData>(
             'audio-generation',
-            { localConcurrency: 1, pollingIntervalSeconds: 0.5 },
+            { localConcurrency: 1, pollingIntervalSeconds: 3 },
             async (jobs: Job<AudioJobData>[]) => {
                 for (const job of jobs) await this.processAudioJob(job.data);
             },
         );
 
-        // Each unit of localConcurrency is a separate polling worker holding a pool
-        // connection per fetch, so throughput comes from batchSize instead.
+        // Throughput comes from batchSize rather than multiple concurrent pollers.
         await boss.work<ChunkingJobData>(
             'article-chunking',
-            { localConcurrency: 2, batchSize: 25, pollingIntervalSeconds: 1 },
+            { localConcurrency: 1, batchSize: 25, pollingIntervalSeconds: 5 },
             async (jobs: Job<ChunkingJobData>[]) => {
                 for (const job of jobs) await this.processChunkingJob(job.data);
             },
@@ -95,7 +99,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
 
         await boss.work<EmbeddingBackfillJobData>(
             'backfill-user-embeddings',
-            { localConcurrency: 1, pollingIntervalSeconds: 2 },
+            { localConcurrency: 1, pollingIntervalSeconds: 10 },
             async (jobs: Job<EmbeddingBackfillJobData>[]) => {
                 for (const job of jobs) await this.processEmbeddingBackfillJob(job.data);
             },

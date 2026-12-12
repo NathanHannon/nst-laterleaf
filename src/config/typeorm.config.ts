@@ -49,6 +49,8 @@ function buildSslConfig(configService: ConfigService): object {
 export function buildTypeOrmConfig(
     configService: ConfigService,
 ): TypeOrmModuleOptions {
+    const poolMax = parseInt(configService.get<string>('DATABASE_POOL_MAX') ?? '5', 10);
+
     return {
         type: 'postgres',
         host: configService.get<string>('DATABASE_HOST'),
@@ -57,6 +59,11 @@ export function buildTypeOrmConfig(
         password: configService.get<string>('DATABASE_PASSWORD'),
         database: configService.get<string>('DATABASE_NAME'),
         ssl: buildSslConfig(configService),
+        extra: {
+            max: Number.isFinite(poolMax) && poolMax > 0 ? poolMax : 5,
+            idleTimeoutMillis: 30_000,
+            connectionTimeoutMillis: 10_000,
+        },
         entities: [User, Article, UserArticle, ArticleChunks, Collection, ArticleCollection, Tag, UserArticleTag, BlockedDomain, Feed, FeedArticle, UserFeed, CuratedFeed, CuratedArticle, FeatureFlag],
         // Schema is migration-managed; keep synchronize disabled.
         synchronize: false,

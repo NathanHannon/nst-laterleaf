@@ -1,9 +1,22 @@
 import { ClerkWebhookController } from './clerk-webhook.controller';
 
-describe('ClerkWebhookController billing sync', () => {
+describe('ClerkWebhookController user lifecycle', () => {
     const originalEnv = process.env;
 
-    let usersService: { updateAll: jest.Mock; findByClerkId: jest.Mock; create: jest.Mock; deleteById: jest.Mock };
+    let usersService: {
+        updateAll: jest.Mock;
+        findByClerkId: jest.Mock;
+        create: jest.Mock;
+        deleteById: jest.Mock;
+    };
+    let collectionsService: {
+        create: jest.Mock;
+        find: jest.Mock;
+        deleteAllForUser: jest.Mock;
+    };
+    let articleCollectionsService: { deleteByCollectionIds: jest.Mock };
+    let userArticlesService: { findAllForUser: jest.Mock; deleteAllForUser: jest.Mock };
+    let userArticleTagsService: { deleteByUserArticleIds: jest.Mock };
     let controller: ClerkWebhookController;
 
     const createRequest = (payload: { type: string; data: unknown }) => ({
@@ -19,22 +32,36 @@ describe('ClerkWebhookController billing sync', () => {
         process.env = {
             ...originalEnv,
             CLERK_WEBHOOK_SECRET: 'whsec_dGVzdHNlY3JldGtleTEyMzQ1Njc4OTA=',
-            CLERK_PRO_PLAN_SLUG: 'pro',
         };
 
         usersService = {
             updateAll: jest.fn().mockResolvedValue({ count: 1 }),
-            findByClerkId: jest.fn(),
-            create: jest.fn(),
-            deleteById: jest.fn(),
+            findByClerkId: jest.fn().mockResolvedValue(null),
+            create: jest.fn().mockResolvedValue({ id: 'db-user-1', clerkId: 'user_abc123' }),
+            deleteById: jest.fn().mockResolvedValue(undefined),
+        };
+        collectionsService = {
+            create: jest.fn().mockResolvedValue({ id: 'archive-col' }),
+            find: jest.fn().mockResolvedValue([{ id: 'col-1' }]),
+            deleteAllForUser: jest.fn().mockResolvedValue(undefined),
+        };
+        articleCollectionsService = {
+            deleteByCollectionIds: jest.fn().mockResolvedValue(undefined),
+        };
+        userArticlesService = {
+            findAllForUser: jest.fn().mockResolvedValue([{ id: 'ua-1' }]),
+            deleteAllForUser: jest.fn().mockResolvedValue(undefined),
+        };
+        userArticleTagsService = {
+            deleteByUserArticleIds: jest.fn().mockResolvedValue(undefined),
         };
 
         controller = new ClerkWebhookController(
             usersService as never,
-            {} as never,
-            {} as never,
-            {} as never,
-            {} as never,
+            collectionsService as never,
+            articleCollectionsService as never,
+            userArticlesService as never,
+            userArticleTagsService as never,
         );
     });
 
@@ -48,108 +75,48 @@ describe('ClerkWebhookController billing sync', () => {
         return controller.handleClerkWebhooks(createRequest(payload) as never);
     };
 
-    it('activates Pro and writes subscription status and expiration on subscriptionItem.active', async () => {
-        const periodEndMs = Date.now() + 30 * 24 * 60 * 60 * 1000;
+    it('provisions a local user and default Archive collection on user.created', async () => {
+        await invokeWithPayload({
+            type: 'user.created',
+            data: { id: 'user_abc123' },
+        });
 
+        expect(usersService.create).toHaveBeenCalledWith({
+            clerkId: 'user_abc123',
+            isPro: false,
+        });
+        expect(collectionsService.create).toHaveBeenCalledWith({
+            name: 'Archive',
+            description: 'A collection for your archived articles.',
+            userId: 'db-user-1',
+        });
+    });
+
+    it('cascades cleanup on user.deleted', async () => {
+        usersService.findByClerkId.mockResolvedValue({ id: 'db-user-1', clerkId: 'user_abc123' });
+
+        await invokeWithPayload({
+            type: 'user.deleted',
+            data: { id: 'user_abc123', deleted: true },
+        });
+
+        expect(userArticleTagsService.deleteByUserArticleIds).toHaveBeenCalledWith(['ua-1']);
+        expect(userArticlesService.deleteAllForUser).toHaveBeenCalledWith('db-user-1');
+        expect(articleCollectionsService.deleteByCollectionIds).toHaveBeenCalledWith(['col-1']);
+        expect(collectionsService.deleteAllForUser).toHaveBeenCalledWith('db-user-1');
+        expect(usersService.deleteById).toHaveBeenCalledWith('db-user-1');
+    });
+
+    it('ignores Clerk billing events because RevenueCat is the sole billing source of truth', async () => {
         await invokeWithPayload({
             type: 'subscriptionItem.active',
             data: {
                 payer: { user_id: 'user_abc123' },
                 status: 'active',
-                period_end: periodEndMs,
                 plan: { id: 'cplan_1', slug: 'pro', name: 'Pro' },
-            },
-        });
-
-        expect(usersService.updateAll).toHaveBeenCalledWith(
-            {
-                isPro: true,
-                subscriptionStatus: 'active',
-                subscriptionExpiration: new Date(periodEndMs),
-            },
-            { clerkId: 'user_abc123' },
-        );
-    });
-
-    it('deactivates Pro on subscriptionItem.expired', async () => {
-        const periodEndMs = Date.now() - 60_000;
-
-        await invokeWithPayload({
-            type: 'subscriptionItem.expired',
-            data: {
-                payer: { user_id: 'user_abc123' },
-                status: 'expired',
-                period_end: periodEndMs,
-                plan: { id: 'cplan_1', slug: 'pro', name: 'Pro' },
-            },
-        });
-
-        expect(usersService.updateAll).toHaveBeenCalledWith(
-            {
-                isPro: false,
-                subscriptionStatus: 'inactive',
-                subscriptionExpiration: new Date(periodEndMs),
-            },
-            { clerkId: 'user_abc123' },
-        );
-    });
-
-    it('keeps Pro access until period_end on subscriptionItem.canceled', async () => {
-        const periodEndMs = Date.now() + 7 * 24 * 60 * 60 * 1000;
-
-        await invokeWithPayload({
-            type: 'subscriptionItem.canceled',
-            data: {
-                payer: { user_id: 'user_abc123' },
-                status: 'canceled',
-                period_end: periodEndMs,
-                plan: { id: 'cplan_1', slug: 'pro', name: 'Pro' },
-            },
-        });
-
-        expect(usersService.updateAll).toHaveBeenCalledWith(
-            {
-                isPro: true,
-                subscriptionStatus: 'canceled',
-                subscriptionExpiration: new Date(periodEndMs),
-            },
-            { clerkId: 'user_abc123' },
-        );
-    });
-
-    it('does not update DB when payer.user_id is missing and payer_id is a cpayer_ ID', async () => {
-        const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-
-        await invokeWithPayload({
-            type: 'subscriptionItem.active',
-            data: {
-                payer_id: 'cpayer_999',
-                status: 'active',
-                plan: { slug: 'pro' },
             },
         });
 
         expect(usersService.updateAll).not.toHaveBeenCalled();
-        expect(errorSpy).toHaveBeenCalled();
-    });
-
-    it('warns when updateAll matches 0 local users', async () => {
-        usersService.updateAll.mockResolvedValueOnce({ count: 0 });
-        const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-
-        await invokeWithPayload({
-            type: 'subscriptionItem.active',
-            data: {
-                payer: { user_id: 'user_missing' },
-                status: 'active',
-                plan: { slug: 'pro' },
-            },
-        });
-
-        expect(usersService.updateAll).toHaveBeenCalledTimes(1);
-        expect(warnSpy).toHaveBeenCalledWith(
-            'Clerk billing webhook matched 0 local users; subscription status not updated.',
-            expect.objectContaining({ clerkUserId: 'user_missing' }),
-        );
     });
 });

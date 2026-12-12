@@ -17,6 +17,7 @@ import type { Request } from 'express';
 import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import { isAdminClerkId } from '../auth/admin.utils';
 import { UsersService } from '../users/users.service';
 import { assertAiEnabled } from '../users/ai-access.util';
 import { UserArticle } from '../articles/entities/user-article.entity';
@@ -53,8 +54,9 @@ export class PodcastFeedController {
         );
     }
 
-    private hasProEntitlement(user: { isPro?: boolean }, profile?: ClerkUserProfile): boolean {
+    private hasProEntitlement(user: { isPro?: boolean; clerkId?: string }, profile?: ClerkUserProfile): boolean {
         if (user.isPro) return true;
+        if (isAdminClerkId(profile?.clerkId ?? user.clerkId)) return true;
         const meta = profile?.publicMetadata as { role?: string; features?: string[] } | undefined;
         if (meta?.role === 'admin') return true;
         if (meta?.features?.includes('research_grade_ai')) return true;
@@ -240,7 +242,7 @@ export class PodcastFeedController {
         }
 
         const user = await this.usersService.findById(userId);
-        if (!user || !user.isPro) {
+        if (!user || (!user.isPro && !isAdminClerkId(user.clerkId))) {
             throw new ForbiddenException('This private podcast feed requires an active LaterLeaf Pro subscription.');
         }
 

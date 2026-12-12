@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import { isAdminClerkId } from '../auth/admin.utils';
 import { UsersService } from '../users/users.service';
 import { GenAiService } from './gen-ai.service';
 import { GenerationService } from './generation.service';
@@ -53,7 +54,12 @@ export class GenAiController {
     @Get('tts-voices')
     async getTtsVoices(@CurrentUser() currentUser: ClerkUserProfile): Promise<object[]> {
         const dbUser = await this.usersService.findByClerkId(currentUser.clerkId);
-        const isProUser = dbUser?.isPro ?? false;
+        const isAdmin =
+            isAdminClerkId(
+                currentUser.clerkId,
+                this.configService.get<string>('ADMIN_CLERK_IDS'),
+            ) || currentUser.publicMetadata?.role === 'admin';
+        const isProUser = Boolean(dbUser?.isPro || isAdmin);
 
         return this.genAiService.getTTSVoices(isProUser);
     }

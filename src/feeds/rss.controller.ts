@@ -16,6 +16,7 @@ import type { Request, Response } from 'express';
 import { ClerkAuthGuard } from '../auth/guards/clerk-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
+import { isAdminClerkId } from '../auth/admin.utils';
 import { UsersService } from '../users/users.service';
 import { UserArticlesService } from '../articles/user-articles.service';
 import { ArticlesService } from '../articles/articles.service';
@@ -118,7 +119,9 @@ export class RssController {
     ): Promise<{ url: string }> {
         const clerkId = currentUser.clerkId;
         const user = await this.usersService.findByClerkId(clerkId);
-        const isAdmin = currentUser.publicMetadata?.role === 'admin';
+        const isAdmin =
+            isAdminClerkId(clerkId, this.configService.get<string>('ADMIN_CLERK_IDS')) ||
+            currentUser.publicMetadata?.role === 'admin';
 
         if (!user) {
             throw new NotFoundException('User not found.');
@@ -158,7 +161,11 @@ export class RssController {
         // 1. Validate user exists
         const user = await this.usersService.findByClerkId(clerkId);
 
-        if (!user || !user.isPro) {
+        const isAdmin = isAdminClerkId(
+            user?.clerkId,
+            this.configService.get<string>('ADMIN_CLERK_IDS'),
+        );
+        if (!user || (!user.isPro && !isAdmin)) {
             res.status(404).send('Feed not found or inactive subscription.');
             return;
         }

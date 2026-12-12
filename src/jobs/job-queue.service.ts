@@ -42,6 +42,9 @@ export class JobQueueService implements OnModuleInit, OnModuleDestroy {
     }
 
     constructor() {
+        const pgBossPoolMax = parseInt(process.env.PGBOSS_POOL_MAX ?? '2', 10);
+        const workersDisabled = process.env.DISABLE_JOB_WORKERS === 'true';
+
         this.boss = new PgBoss({
             host: process.env.DATABASE_HOST,
             port: parseInt(process.env.DATABASE_PORT ?? '25060'),
@@ -49,10 +52,13 @@ export class JobQueueService implements OnModuleInit, OnModuleDestroy {
             password: process.env.DATABASE_PASSWORD,
             database: process.env.DATABASE_NAME,
             ssl: JobQueueService.buildSslConfig(),
-            // Cap pg-boss's internal pool to leave headroom for TypeORM's own pool.
-            // Must stay >= the total number of concurrent workers registered in
-            // JobWorkerService, otherwise their polling fetches exhaust the pool.
-            max: 10,
+            // Keep pg-boss's pool tiny (default 2) so small managed Postgres plans
+            // (e.g. DigitalOcean's 22-slot basic tier) have plenty of headroom for
+            // TypeORM, rolling deploys, and local dev. Worker handlers run outside
+            // the fetch connection, so 2 connections easily handles all 4 queues.
+            max: Number.isFinite(pgBossPoolMax) && pgBossPoolMax > 0 ? pgBossPoolMax : 2,
+            connectionTimeoutMillis: 10_000,
+            ...(workersDisabled ? { supervise: false, schedule: false } : {}),
         });
 
         this.boss.on('error', (err: Error) => {
