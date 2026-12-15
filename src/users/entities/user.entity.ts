@@ -23,7 +23,7 @@ export class User {
     @PrimaryGeneratedColumn('uuid')
     id: string;
 
-    @Column({ name: 'clerk_id' })
+    @Column({ name: 'auth_id' })
     clerkId: string;
 
     @Column({ name: 'basic_credits_used', type: 'int', default: 0 })

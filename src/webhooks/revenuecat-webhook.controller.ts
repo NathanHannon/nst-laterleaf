@@ -78,7 +78,7 @@ interface ComputedSubscriptionState {
  *
  * Subscribers are keyed by LaterLeaf's internal `users.id` UUID so billing
  * remains completely independent of the authentication provider, with an
- * automatic fallback to `users.clerk_id` for legacy mobile app user IDs.
+ * automatic fallback to `users.auth_id` for legacy mobile app user IDs.
  */
 @Controller()
 export class RevenuecatWebhookController {
