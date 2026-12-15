@@ -12,6 +12,8 @@ import { UpdatePreferencesDto } from './dto/update-preferences.dto';
 
 @Injectable()
 export class UsersService {
+    private readonly inFlightProvisions = new Map<string, Promise<User>>();
+
     constructor(
         @InjectRepository(User)
         private readonly usersRepository: Repository<User>,
@@ -42,8 +44,9 @@ export class UsersService {
 
     /**
      * Returns the local user record for `authId`, provisioning it (along with
-     * the default `Archive` collection) on first sight so sign-up never races
-     * with the `user.created` webhook or breaks local dev without webhooks.
+     * the default `Archive` collection) on first sight so local dev without a
+     * webhook tunnel — and brand-new production sign-ups before WorkOS's
+     * `user.created` webhook arrives — never fail with 404.
      */
     async findOrProvisionByAuthId(authId: string): Promise<User> {
         const existing = await this.findByAuthId(authId);
@@ -51,30 +54,47 @@ export class UsersService {
             return existing;
         }
 
-        try {
-            const created = await this.create({ authId, isPro: false });
-            if (created?.id && this.collectionsRepository) {
-                const existingArchive = await this.collectionsRepository.findOne({
-                    where: { userId: created.id, name: 'Archive' },
-                });
-                if (!existingArchive) {
-                    await this.collectionsRepository.save(
-                        this.collectionsRepository.create({
-                            name: 'Archive',
-                            description: 'A collection for your archived articles.',
-                            userId: created.id,
-                        }),
-                    );
-                }
-            }
-            return created;
-        } catch (err) {
-            const raced = await this.findByAuthId(authId);
-            if (raced) {
-                return raced;
-            }
-            throw err;
+        const inFlight = this.inFlightProvisions.get(authId);
+        if (inFlight) {
+            return inFlight;
         }
+
+        const provisionPromise = (async () => {
+            try {
+                const rechecked = await this.findByAuthId(authId);
+                if (rechecked) {
+                    return rechecked;
+                }
+
+                const created = await this.create({ authId, isPro: false });
+                if (created?.id && this.collectionsRepository) {
+                    const existingArchive = await this.collectionsRepository.findOne({
+                        where: { userId: created.id, name: 'Archive' },
+                    });
+                    if (!existingArchive) {
+                        await this.collectionsRepository.save(
+                            this.collectionsRepository.create({
+                                name: 'Archive',
+                                description: 'A collection for your archived articles.',
+                                userId: created.id,
+                            }),
+                        );
+                    }
+                }
+                return created;
+            } catch (err) {
+                const raced = await this.findByAuthId(authId);
+                if (raced) {
+                    return raced;
+                }
+                throw err;
+            } finally {
+                this.inFlightProvisions.delete(authId);
+            }
+        })();
+
+        this.inFlightProvisions.set(authId, provisionPromise);
+        return provisionPromise;
     }
 
     create(dto: CreateUserDto): Promise<User> {

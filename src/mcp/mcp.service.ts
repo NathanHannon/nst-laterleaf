@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { User } from '../users/entities/user.entity';
+import { isAdminUserId } from '../auth/auth.utils';
 import { ArticlesService } from '../articles/articles.service';
 import { UserArticlesService } from '../articles/user-articles.service';
 import { CollectionsService } from '../collections/collections.service';
@@ -523,7 +524,7 @@ export class McpService {
                 },
             },
             async ({ collectionId }) => {
-                if (!user.isPro) {
+                if (!user.isPro && !isAdminUserId(user.authId)) {
                     return this.proRequiredResponse('Collection Synthesis');
                 }
 
@@ -601,7 +602,7 @@ export class McpService {
                 },
             },
             async ({ id, duration, style, language }) => {
-                if (!user.isPro) {
+                if (!user.isPro && !isAdminUserId(user.authId)) {
                     return this.proRequiredResponse('Podcast Audio Overviews');
                 }
 
@@ -710,7 +711,7 @@ export class McpService {
                 inputSchema: {},
             },
             async () => {
-                if (!user.isPro) {
+                if (!user.isPro && !isAdminUserId(user.authId)) {
                     return this.proRequiredResponse('Personal Morning Briefing');
                 }
 

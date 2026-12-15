@@ -50,7 +50,11 @@ export class GenAiController {
     @Get('tts-voices')
     async getTtsVoices(@CurrentUser() currentUser: AuthUserProfile): Promise<object[]> {
         const dbUser = await this.usersService.findByAuthId(currentUser.authId);
-        const isProUser = dbUser?.isPro ?? false;
+        const isAdmin = isAdminProfile(
+            currentUser,
+            this.configService.get<string>('ADMIN_USER_IDS'),
+        );
+        const isProUser = Boolean(dbUser?.isPro || isAdmin);
 
         return this.genAiService.getTTSVoices(isProUser);
     }

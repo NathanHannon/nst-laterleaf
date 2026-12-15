@@ -16,7 +16,7 @@ import type { Request, Response } from 'express';
 import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
-import { isAdminProfile } from '../auth/auth.utils';
+import { isAdminProfile, isAdminUserId } from '../auth/auth.utils';
 import { UsersService } from '../users/users.service';
 import { UserArticlesService } from '../articles/user-articles.service';
 import { ArticlesService } from '../articles/articles.service';
@@ -159,7 +159,11 @@ export class RssController {
         // 1. Validate user exists
         const user = await this.usersService.findByAuthId(authId);
 
-        if (!user || !user.isPro) {
+        const isAdmin = isAdminUserId(
+            user?.authId,
+            this.configService.get<string>('ADMIN_USER_IDS'),
+        );
+        if (!user || (!user.isPro && !isAdmin)) {
             res.status(404).send('Feed not found or inactive subscription.');
             return;
         }

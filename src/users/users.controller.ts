@@ -137,7 +137,7 @@ export class UsersController {
         const user = await this.usersService.findOrProvisionByAuthId(currentUser.authId);
         const adminIds = this.configService.get<string>('ADMIN_USER_IDS');
         return {
-            isPro: user.isPro || isAdminProfile(currentUser, adminIds),
+            isPro: Boolean(user.isPro || isAdminProfile(currentUser, adminIds)),
             aiEnabled: user.aiEnabled ?? true,
         };
     }

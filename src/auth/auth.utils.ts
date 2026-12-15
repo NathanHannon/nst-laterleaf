@@ -8,6 +8,14 @@ export function parseAdminUserIds(csv?: string | null): string[] {
         .filter(Boolean);
 }
 
+export function isAdminUserId(
+    authId: string | null | undefined,
+    adminIdsCsv?: string | null,
+): boolean {
+    if (!authId) return false;
+    return parseAdminUserIds(adminIdsCsv).includes(authId);
+}
+
 export function isAdminProfile(
     profile: AuthUserProfile | undefined,
     adminIdsCsv?: string | null,

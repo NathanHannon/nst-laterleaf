@@ -17,7 +17,7 @@ import type { Request } from 'express';
 import { AppAuthGuard } from '../auth/guards/auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
-import { hasProOrAdminAccess } from '../auth/auth.utils';
+import { hasProOrAdminAccess, isAdminUserId } from '../auth/auth.utils';
 import { UsersService } from '../users/users.service';
 import { assertAiEnabled } from '../users/ai-access.util';
 import { UserArticle } from '../articles/entities/user-article.entity';
@@ -54,8 +54,8 @@ export class PodcastFeedController {
         );
     }
 
-    private hasProEntitlement(user: { isPro?: boolean }, profile?: AuthUserProfile): boolean {
-        return hasProOrAdminAccess(user.isPro, profile);
+    private hasProEntitlement(user: { isPro?: boolean; authId?: string }, profile?: AuthUserProfile): boolean {
+        return hasProOrAdminAccess(user.isPro, profile) || isAdminUserId(user.authId);
     }
 
     private resolveBaseUrl(req: Request): string {
@@ -236,7 +236,7 @@ export class PodcastFeedController {
         }
 
         const user = await this.usersService.findById(userId);
-        if (!user || !user.isPro) {
+        if (!user || (!user.isPro && !isAdminUserId(user.authId))) {
             throw new ForbiddenException('This private podcast feed requires an active LaterLeaf Pro subscription.');
         }
 
