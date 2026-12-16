@@ -171,6 +171,10 @@ describe('LLM burst rate limits (no bill)', () => {
                 scrapeMetadata: jest.fn().mockResolvedValue({}),
             } as unknown as MetadataScrapingService,
             {
+                moderateArticle: jest.fn().mockResolvedValue({
+                    saveModeration: { shouldBlockSave: false, flaggedCategories: [] },
+                    recommendationModeration: { isEligibleForRecommendation: true },
+                }),
                 moderateForSaving: jest.fn().mockResolvedValue({ shouldBlockSave: false, flaggedCategories: [] }),
                 moderateForRecommendations: jest.fn().mockResolvedValue({ isEligibleForRecommendation: true }),
             } as unknown as ContentModerationService,

@@ -8,6 +8,7 @@ export const GEMINI_MODELS = {
     TTS_MULTI: 'gemini-2.5-flash-preview-tts',
     PODCAST: 'gemini-4-hydrogen',
     IMAGE: 'gemini-3.1-flash-image',
+    DECISION: 'gemini-decision-2',
 } as const;
 
 export const OPENAI_MODELS = {

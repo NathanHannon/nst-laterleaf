@@ -768,15 +768,8 @@ export class ArticlesController {
                     };
                 }
 
-                const [saveModeration, moderationResult, scrapedMetadata] = await Promise.all([
-                    this.contentModerationService.moderateForSaving(
-                        url,
-                        extractedData.title,
-                        extractedData.excerpt,
-                        extractedData.content,
-                        extractedData.imageUrl,
-                    ),
-                    this.contentModerationService.moderateForRecommendations(
+                const [{ saveModeration, recommendationModeration: moderationResult }, scrapedMetadata] = await Promise.all([
+                    this.contentModerationService.moderateArticle(
                         url,
                         extractedData.title,
                         extractedData.excerpt,
@@ -1021,7 +1014,7 @@ export class ArticlesController {
         let isEligibleForRecommendation = false;
         if (hasContent) {
             try {
-                const saveModeration = await this.contentModerationService.moderateForSaving(
+                const { saveModeration, recommendationModeration } = await this.contentModerationService.moderateArticle(
                     normalizedUrl,
                     payload.title,
                     payload.excerpt || '',
@@ -1035,14 +1028,7 @@ export class ArticlesController {
                     );
                     hasContent = false;
                 } else {
-                    const moderationResult = await this.contentModerationService.moderateForRecommendations(
-                        normalizedUrl,
-                        payload.title,
-                        payload.excerpt || '',
-                        payload.content,
-                        payload.imageUrl || payload.metadata?.ogImage,
-                    );
-                    isEligibleForRecommendation = moderationResult.isEligibleForRecommendation;
+                    isEligibleForRecommendation = recommendationModeration.isEligibleForRecommendation;
                 }
             } catch (error) {
                 console.error(

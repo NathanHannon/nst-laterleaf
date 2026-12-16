@@ -44,6 +44,17 @@ export interface SafeBrowsingResult {
     threatEntryType?: string;
 }
 
+export interface GeminiDecisionModerationResult {
+    evaluated: boolean;
+    model: string;
+    shouldBlockSave: boolean;
+    isEligibleForRecommendation: boolean;
+    flaggedReasons: string[];
+    scores: Record<string, number>;
+    reasoning: string;
+    usedAsFallback?: boolean;
+}
+
 export interface ModerationAnalysis {
     isEligibleForRecommendation: boolean;
     confidence: number;
@@ -55,4 +66,13 @@ export interface ModerationAnalysis {
     imageAnalyzed: boolean;
     imageFlagged?: boolean;
     imageCategories?: string[];
+    flaggedByGeminiDecision?: boolean;
+    geminiDecisionReasons?: string[];
+    geminiDecisionScores?: Record<string, number>;
+}
+
+export interface CombinedModerationResult {
+    saveModeration: SaveModerationResult;
+    recommendationModeration: ModerationAnalysis;
+    geminiDecision?: GeminiDecisionModerationResult;
 }

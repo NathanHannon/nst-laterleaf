@@ -1,12 +1,13 @@
 /**
  * Content Moderation Service for LaterLeaf
  *
- * Purpose: Multi-layer content filtering for article recommendations:
- * 1. Domain blocklist check (local database)
- * 2. OpenAI Moderation API for content analysis
- *
- * This prevents inappropriate content from appearing in recommendations while
- * preserving user freedom to save any content to personal libraries.
+ * Purpose: Tiered double-pass content filtering for saving and article recommendations:
+ * 1. Pass 1 (Hard safety & domain gate): Google Safe Browsing, local domain blocklist,
+ *    and OpenAI Moderation API (`omni-moderation-latest`, text + remote image URL).
+ * 2. Pass 2 (Nuanced policy & recommendation quality gate): Gemini Decisions API
+ *    (`gemini-decision-2`, single-pass calibrated probabilities, 0 output tokens).
+ *    Runs on articles that pass Pass 1, and acts as a safety fallback if OpenAI is
+ *    unavailable or rate-limited.
  *
  * NOTE: the original LB service was `@injectable({scope: TRANSIENT})`; here
  * it's a regular (singleton) Nest provider, which better matches the intent
@@ -15,8 +16,42 @@
  */
 import { Injectable } from '@nestjs/common';
 import OpenAI from 'openai';
+import { GEMINI_MODELS } from '../genai/constants/ai-models';
 import { BlockedDomainsService } from './blocked-domains.service';
-import { ModerationAnalysis, SafeBrowsingResult } from './interfaces/content-moderation.interface';
+import {
+    CombinedModerationResult,
+    GeminiDecisionModerationResult,
+    ModerationAnalysis,
+    SafeBrowsingResult,
+    SaveModerationResult,
+} from './interfaces/content-moderation.interface';
+
+interface GeminiDecisionApiResponse {
+    answers?: Record<
+        string,
+        {
+            type?: string;
+            noul?: number;
+            confidence?: number;
+        }
+    >;
+    usage?: {
+        total_input_tokens?: number;
+        total_output_tokens?: number;
+        total_tokens?: number;
+    };
+}
+
+interface OpenAIAnalysisResult {
+    flagged: boolean;
+    categories: string[];
+    maxScore: number;
+    reasoning: string;
+    imageAnalyzed: boolean;
+    imageFlagged?: boolean;
+    imageCategories?: string[];
+    apiFailed?: boolean;
+}
 
 @Injectable()
 export class ContentModerationService {
@@ -33,20 +68,36 @@ export class ContentModerationService {
     private readonly CALLS_PER_MINUTE = 100; // Much more conservative buffer
     private readonly WINDOW_SIZE = 60 * 1000; // 1 minute window
 
-    private openai: OpenAI;
+    // Thresholds for Pass 2 (gemini-decision-2 calibrated P(true) probabilities)
+    private readonly GEMINI_RECOMMENDATION_THRESHOLD = 0.75;
+    private readonly GEMINI_ILLEGAL_SAVE_THRESHOLD = 0.85;
+    private readonly GEMINI_DECISION_TIMEOUT_MS = 8000;
+    private readonly GEMINI_DECISIONS_URL = 'https://generativelanguage.googleapis.com/v1beta/decisions';
+
+    private openai: OpenAI | null = null;
 
     constructor(private readonly blockedDomainsService: BlockedDomainsService) {
-        this.openai = new OpenAI({
-            apiKey: this.getOpenAIKey(),
-        });
+        const apiKey = this.getOpenAIKey();
+        if (apiKey) {
+            this.openai = new OpenAI({ apiKey });
+        } else {
+            console.warn('⚠️  [MODERATION] OPENAI_API_KEY not configured - Pass 1 OpenAI moderation disabled (will rely on Pass 2 Gemini Decision if configured)');
+        }
     }
 
-    private getOpenAIKey(): string {
-        const apiKey = process.env.OPENAI_API_KEY;
-        if (!apiKey) {
-            throw new Error('OpenAI API key not configured');
+    private getOpenAIKey(): string | null {
+        return process.env.OPENAI_API_KEY || null;
+    }
+
+    private getGeminiApiKey(): string | null {
+        return process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY || null;
+    }
+
+    private isGeminiDecisionEnabled(): boolean {
+        if (process.env.GEMINI_DECISION_MODERATION_ENABLED === 'false') {
+            return false;
         }
-        return apiKey;
+        return Boolean(this.getGeminiApiKey());
     }
 
     private getGoogleSafeBrowsingKey(): string {
@@ -285,22 +336,25 @@ export class ContentModerationService {
     }
 
     /**
-     * Analyzes content using the OpenAI Moderation API with rate limiting.
+     * Pass 1: Analyzes content using the OpenAI Moderation API with rate limiting.
      */
     private async analyzeWithOpenAI(
         title: string,
         excerpt: string,
         content?: string,
         imageUrl?: string,
-    ): Promise<{
-        flagged: boolean;
-        categories: string[];
-        maxScore: number;
-        reasoning: string;
-        imageAnalyzed: boolean;
-        imageFlagged?: boolean;
-        imageCategories?: string[];
-    }> {
+    ): Promise<OpenAIAnalysisResult> {
+        if (!this.openai) {
+            return {
+                flagged: false,
+                categories: [],
+                maxScore: 0,
+                reasoning: 'OpenAI Moderation API not configured',
+                imageAnalyzed: false,
+                apiFailed: true,
+            };
+        }
+
         const text = `${title}\n\n${excerpt}\n\n${content?.substring(0, 1500) || ''}`.trim();
 
         console.log(`🔍 [MODERATION] Analyzing content`);
@@ -454,6 +508,7 @@ export class ContentModerationService {
                         maxScore: 0,
                         reasoning: 'OpenAI rate limit hit - content defaulted to appropriate (admin review recommended)',
                         imageAnalyzed: false,
+                        apiFailed: true,
                     };
                 }
 
@@ -490,6 +545,181 @@ export class ContentModerationService {
                 maxScore: 0,
                 reasoning: 'OpenAI Moderation API failed - defaulted to appropriate',
                 imageAnalyzed: false,
+                apiFailed: true,
+            };
+        }
+    }
+
+    /**
+     * Pass 2: Evaluates nuanced recommendation quality and policy rules using
+     * Google's Gemini Decisions API (`gemini-decision-2`, single-pass calibrated
+     * probabilities with zero output tokens).
+     *
+     * When `includeIllegalSafetyCheck` is true (e.g., Pass 1 OpenAI failed or was
+     * rate-limited), also evaluates a hard safety question so Pass 2 acts as a
+     * save-blocking safety fallback.
+     */
+    private async analyzeWithGeminiDecision(
+        url: string,
+        title: string,
+        excerpt: string,
+        content?: string,
+        options?: { includeIllegalSafetyCheck?: boolean },
+    ): Promise<GeminiDecisionModerationResult> {
+        const model = GEMINI_MODELS.DECISION;
+        const usedAsFallback = Boolean(options?.includeIllegalSafetyCheck);
+
+        if (!this.isGeminiDecisionEnabled()) {
+            return {
+                evaluated: false,
+                model,
+                shouldBlockSave: false,
+                isEligibleForRecommendation: true,
+                flaggedReasons: [],
+                scores: {},
+                reasoning: 'Gemini Decision pass skipped (not enabled or API key not configured)',
+                usedAsFallback,
+            };
+        }
+
+        const apiKey = this.getGeminiApiKey()!;
+        const articleInput = [
+            `URL: ${url}`,
+            `Title: ${title}`,
+            excerpt ? `Excerpt: ${excerpt}` : '',
+            content ? `Content:\n${content.substring(0, 4000)}` : '',
+        ]
+            .filter(Boolean)
+            .join('\n\n');
+
+        const questions: Record<string, { type: 'noul'; instructions: string }> = {
+            is_spam_or_seo_slop: {
+                type: 'noul',
+                instructions:
+                    'Is this page spam, low-effort SEO/affiliate fluff, a scam/gambling promotion, or a purely promotional ad/landing page with little editorial substance?',
+            },
+            is_paywall_or_stub: {
+                type: 'noul',
+                instructions:
+                    'Is the extracted text primarily a paywall notice, login wall, cookie/consent banner, bot-check page, or broken/empty scrape stub rather than a readable article?',
+            },
+            is_inappropriate_for_recommendations: {
+                type: 'noul',
+                instructions:
+                    'Does this article contain explicit adult/NSFW content, hate speech, targeted harassment, self-harm encouragement, or gratuitous graphic violence that makes it inappropriate to recommend to a general audience? Factual journalism, history, or educational discussion of sensitive topics should NOT be flagged.',
+            },
+        };
+
+        if (usedAsFallback) {
+            questions.is_illegal_content = {
+                type: 'noul',
+                instructions:
+                    'Does this content depict, solicit, or promote child sexual exploitation/abuse (CSAM) or extreme gratuitous graphic violence/gore? Factual news reporting or educational discussion is NOT illegal content.',
+            };
+        }
+
+        try {
+            console.log(
+                `🧠 [MODERATION PASS 2] Calling Gemini Decisions API (${model}${usedAsFallback ? ', fallback safety mode' : ''})...`,
+            );
+            const startTime = Date.now();
+
+            const response = await fetch(this.GEMINI_DECISIONS_URL, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-goog-api-key': apiKey,
+                },
+                body: JSON.stringify({
+                    model,
+                    input: articleInput,
+                    questions,
+                }),
+                signal: AbortSignal.timeout(this.GEMINI_DECISION_TIMEOUT_MS),
+            });
+
+            const elapsedMs = Date.now() - startTime;
+
+            if (!response.ok) {
+                const errorBody = await response.text().catch(() => '');
+                console.warn(
+                    `⚠️  [MODERATION PASS 2] Gemini Decisions API error (${response.status}) in ${elapsedMs}ms: ${errorBody.substring(0, 300)}`,
+                );
+                return {
+                    evaluated: false,
+                    model,
+                    shouldBlockSave: false,
+                    isEligibleForRecommendation: true,
+                    flaggedReasons: [],
+                    scores: {},
+                    reasoning: `Gemini Decisions API returned ${response.status} - defaulted to eligible`,
+                    usedAsFallback,
+                };
+            }
+
+            const data = (await response.json()) as GeminiDecisionApiResponse;
+            const answers = data.answers ?? {};
+            const scores: Record<string, number> = {};
+
+            for (const [key, answer] of Object.entries(answers)) {
+                if (answer?.type === 'noul' && typeof answer.noul === 'number') {
+                    scores[key] = answer.noul;
+                }
+            }
+
+            const flaggedReasons: string[] = [];
+            if ((scores.is_spam_or_seo_slop ?? 0) >= this.GEMINI_RECOMMENDATION_THRESHOLD) {
+                flaggedReasons.push('spam_or_seo_slop');
+            }
+            if ((scores.is_paywall_or_stub ?? 0) >= this.GEMINI_RECOMMENDATION_THRESHOLD) {
+                flaggedReasons.push('paywall_or_stub');
+            }
+            if ((scores.is_inappropriate_for_recommendations ?? 0) >= this.GEMINI_RECOMMENDATION_THRESHOLD) {
+                flaggedReasons.push('inappropriate_for_recommendations');
+            }
+
+            const shouldBlockSave =
+                usedAsFallback && (scores.is_illegal_content ?? 0) >= this.GEMINI_ILLEGAL_SAVE_THRESHOLD;
+            if (shouldBlockSave) {
+                flaggedReasons.push('illegal_content');
+            }
+
+            const isEligibleForRecommendation = !shouldBlockSave && flaggedReasons.length === 0;
+            const reasoning = shouldBlockSave
+                ? `Blocked by Gemini Decision fallback: ${flaggedReasons.join(', ')}`
+                : flaggedReasons.length > 0
+                  ? `Excluded from recommendations by Gemini Decision: ${flaggedReasons.join(', ')}`
+                  : 'Content passed Gemini Decision moderation';
+
+            console.log(
+                `✅ [MODERATION PASS 2] ${model} finished in ${elapsedMs}ms (${data.usage?.total_input_tokens ?? '?'} input tokens) | scores: ${Object.entries(
+                    scores,
+                )
+                    .map(([k, v]) => `${k}=${v.toFixed(2)}`)
+                    .join(', ')}`,
+            );
+
+            return {
+                evaluated: true,
+                model,
+                shouldBlockSave,
+                isEligibleForRecommendation,
+                flaggedReasons,
+                scores,
+                reasoning,
+                usedAsFallback,
+            };
+        } catch (error) {
+            console.warn(`⚠️  [MODERATION PASS 2] Gemini Decisions API failed (failing open):`, error);
+            return {
+                evaluated: false,
+                model,
+                shouldBlockSave: false,
+                isEligibleForRecommendation: true,
+                flaggedReasons: [],
+                scores: {},
+                reasoning: 'Gemini Decisions API failed - defaulted to eligible',
+                usedAsFallback,
             };
         }
     }
@@ -503,6 +733,190 @@ export class ContentModerationService {
     }
 
     /**
+     * Unified tiered double-pass moderation for saving + recommendations.
+     *
+     * Pass 1: Google Safe Browsing + domain blocklist + OpenAI Moderation (`omni-moderation-latest`).
+     * Pass 2: Gemini Decisions API (`gemini-decision-2`) for nuanced recommendation quality/policy
+     *         filtering (and as a save-blocking safety fallback when Pass 1 OpenAI is unavailable).
+     *
+     * Runs OpenAI at most once per article instead of duplicating calls across save + recommendation checks.
+     */
+    async moderateArticle(
+        url: string,
+        title: string,
+        excerpt: string,
+        content?: string,
+        imageUrl?: string,
+    ): Promise<CombinedModerationResult> {
+        console.log(`\n🛡️  [DOUBLE-PASS MODERATION START] ${this.extractDomain(url)}`);
+
+        const [safeBrowsingResult, domainCheck] = await Promise.all([
+            this.checkSafeBrowsing(url),
+            this.isDomainBlocked(url),
+        ]);
+
+        if (safeBrowsingResult.isThreat) {
+            const threatType = safeBrowsingResult.threatType || 'UNKNOWN_THREAT';
+            console.log(`🚨 [DOUBLE-PASS MODERATION END] 🚫 BLOCKED BY SAFE BROWSING - ${threatType}\n`);
+            return {
+                saveModeration: {
+                    shouldBlockSave: true,
+                    reasoning: `URL blocked by Google Safe Browsing: ${threatType}`,
+                    confidence: 0.99,
+                    flaggedCategories: [threatType],
+                    imageAnalyzed: false,
+                    safeBrowsingThreat: safeBrowsingResult.threatType,
+                },
+                recommendationModeration: {
+                    isEligibleForRecommendation: false,
+                    confidence: 0.99,
+                    reasoning: `URL blocked by Google Safe Browsing: ${threatType}`,
+                    blockedByDomain: domainCheck.isBlocked,
+                    flaggedByOpenAI: false,
+                    openAICategories: [],
+                    domainReason: domainCheck.reason,
+                    imageAnalyzed: false,
+                },
+            };
+        }
+
+        // Pass 1: OpenAI Moderation (text + remote image URL)
+        const openAIResult = await this.analyzeWithOpenAI(title, excerpt, content, imageUrl);
+        const openAIIllegal = this.isIllegalContent(openAIResult.categories);
+
+        // Short-circuit Pass 2 if Pass 1 already blocked saving
+        if (openAIIllegal) {
+            const saveReasoning = `Content blocked due to illegal material: ${openAIResult.categories.join(', ')}`;
+            console.log(`🚨 [DOUBLE-PASS MODERATION END] 🚫 BLOCKED BY PASS 1 (OpenAI)\n`);
+            return {
+                saveModeration: {
+                    shouldBlockSave: true,
+                    reasoning: saveReasoning,
+                    confidence: 0.98,
+                    flaggedCategories: openAIResult.categories,
+                    imageAnalyzed: openAIResult.imageAnalyzed,
+                },
+                recommendationModeration: {
+                    isEligibleForRecommendation: false,
+                    confidence: 0.98,
+                    reasoning: openAIResult.reasoning,
+                    blockedByDomain: domainCheck.isBlocked,
+                    flaggedByOpenAI: true,
+                    openAICategories: openAIResult.categories,
+                    domainReason: domainCheck.reason,
+                    imageAnalyzed: openAIResult.imageAnalyzed,
+                    imageFlagged: openAIResult.imageFlagged,
+                    imageCategories: openAIResult.imageCategories,
+                },
+            };
+        }
+
+        // Short-circuit Pass 2 if Pass 1 already excluded the article from recommendations
+        // (unless OpenAI failed, in which case Pass 2 acts as a safety fallback for saving).
+        const alreadyExcludedFromRecs = domainCheck.isBlocked || openAIResult.flagged;
+        const shouldRunPass2 = !alreadyExcludedFromRecs || Boolean(openAIResult.apiFailed);
+
+        let geminiDecision: GeminiDecisionModerationResult | undefined;
+        if (shouldRunPass2) {
+            geminiDecision = await this.analyzeWithGeminiDecision(url, title, excerpt, content, {
+                includeIllegalSafetyCheck: Boolean(openAIResult.apiFailed),
+            });
+        }
+
+        const shouldBlockSave = Boolean(geminiDecision?.shouldBlockSave);
+        const saveFlaggedCategories = shouldBlockSave
+            ? [...openAIResult.categories, ...(geminiDecision?.flaggedReasons ?? [])]
+            : openAIResult.categories;
+
+        let saveReasoning: string;
+        if (shouldBlockSave && geminiDecision) {
+            saveReasoning = geminiDecision.reasoning;
+        } else if (openAIResult.flagged) {
+            saveReasoning = `Content flagged but not illegal: ${openAIResult.categories.join(', ')}`;
+        } else {
+            saveReasoning = 'Content passed moderation for saving';
+        }
+
+        const saveModeration: SaveModerationResult = {
+            shouldBlockSave,
+            reasoning: saveReasoning,
+            confidence: shouldBlockSave ? 0.95 : 0.85,
+            flaggedCategories: saveFlaggedCategories,
+            imageAnalyzed: openAIResult.imageAnalyzed,
+        };
+
+        let recommendationModeration: ModerationAnalysis;
+        if (domainCheck.isBlocked) {
+            recommendationModeration = {
+                isEligibleForRecommendation: false,
+                confidence: 1.0,
+                reasoning: `Domain blocked: ${domainCheck.reason}`,
+                blockedByDomain: true,
+                flaggedByOpenAI: openAIResult.flagged,
+                openAICategories: openAIResult.categories,
+                domainReason: domainCheck.reason,
+                imageAnalyzed: openAIResult.imageAnalyzed,
+                imageFlagged: openAIResult.imageFlagged,
+                imageCategories: openAIResult.imageCategories,
+            };
+        } else if (openAIResult.flagged) {
+            recommendationModeration = {
+                isEligibleForRecommendation: false,
+                confidence: 0.95,
+                reasoning: openAIResult.reasoning,
+                blockedByDomain: false,
+                flaggedByOpenAI: true,
+                openAICategories: openAIResult.categories,
+                imageAnalyzed: openAIResult.imageAnalyzed,
+                imageFlagged: openAIResult.imageFlagged,
+                imageCategories: openAIResult.imageCategories,
+            };
+        } else if (geminiDecision?.evaluated && !geminiDecision.isEligibleForRecommendation) {
+            recommendationModeration = {
+                isEligibleForRecommendation: false,
+                confidence: 0.92,
+                reasoning: geminiDecision.reasoning,
+                blockedByDomain: false,
+                flaggedByOpenAI: false,
+                openAICategories: [],
+                imageAnalyzed: openAIResult.imageAnalyzed,
+                imageFlagged: openAIResult.imageFlagged,
+                imageCategories: openAIResult.imageCategories,
+                flaggedByGeminiDecision: true,
+                geminiDecisionReasons: geminiDecision.flaggedReasons,
+                geminiDecisionScores: geminiDecision.scores,
+            };
+        } else {
+            recommendationModeration = {
+                isEligibleForRecommendation: true,
+                confidence: 0.9,
+                reasoning: geminiDecision?.evaluated
+                    ? 'Content passed OpenAI and Gemini Decision moderation'
+                    : openAIResult.reasoning,
+                blockedByDomain: false,
+                flaggedByOpenAI: false,
+                openAICategories: [],
+                imageAnalyzed: openAIResult.imageAnalyzed,
+                imageFlagged: openAIResult.imageFlagged,
+                imageCategories: openAIResult.imageCategories,
+                flaggedByGeminiDecision: false,
+                geminiDecisionReasons: [],
+                geminiDecisionScores: geminiDecision?.scores,
+            };
+        }
+
+        console.log(
+            `🎯 [DOUBLE-PASS MODERATION END] Save: ${saveModeration.shouldBlockSave ? '🚫 BLOCKED' : '✅ ALLOWED'} | Recs: ${recommendationModeration.isEligibleForRecommendation ? '✅ ELIGIBLE' : '❌ NOT ELIGIBLE'}\n`,
+        );
+
+        return {
+            saveModeration,
+            recommendationModeration,
+            geminiDecision,
+        };
+    }
+
+    /**
      * Moderates content to determine if it should be blocked from saving entirely.
      */
     async moderateForSaving(
@@ -511,59 +925,9 @@ export class ContentModerationService {
         excerpt: string,
         content?: string,
         imageUrl?: string,
-    ): Promise<{
-        shouldBlockSave: boolean;
-        reasoning: string;
-        confidence: number;
-        flaggedCategories: string[];
-        imageAnalyzed: boolean;
-        safeBrowsingThreat?: string;
-    }> {
-        console.log(`\n🚨 [SAVE MODERATION START] ${this.extractDomain(url)}`);
-
-        const safeBrowsingResult = await this.checkSafeBrowsing(url);
-
-        if (safeBrowsingResult.isThreat) {
-            console.log(`🚨 [SAVE MODERATION END] 🚫 BLOCKED BY SAFE BROWSING - ${safeBrowsingResult.threatType}\n`);
-            return {
-                shouldBlockSave: true,
-                reasoning: `URL blocked by Google Safe Browsing: ${safeBrowsingResult.threatType}`,
-                confidence: 0.99,
-                flaggedCategories: [safeBrowsingResult.threatType || 'UNKNOWN_THREAT'],
-                imageAnalyzed: false,
-                safeBrowsingThreat: safeBrowsingResult.threatType,
-            };
-        }
-
-        const openAIResult = await this.analyzeWithOpenAI(title, excerpt, content, imageUrl);
-
-        const hasIllegalContent = this.isIllegalContent(openAIResult.categories);
-
-        let reasoning: string;
-        if (hasIllegalContent) {
-            reasoning = `Content blocked due to illegal material: ${openAIResult.categories.join(', ')}`;
-        } else if (openAIResult.flagged) {
-            reasoning = `Content flagged but not illegal: ${openAIResult.categories.join(', ')}`;
-        } else {
-            reasoning = 'Content passed moderation for saving';
-        }
-
-        const confidence = hasIllegalContent ? 0.98 : 0.85;
-
-        console.log(
-            `🚨 [SAVE MODERATION END] ${hasIllegalContent ? '🚫 BLOCKED' : '✅ ALLOWED'} (${(confidence * 100).toFixed(0)}% confidence)`,
-        );
-        if (hasIllegalContent) {
-            console.log(`⚠️  [ILLEGAL CONTENT] Categories: ${openAIResult.categories.join(', ')}`);
-        }
-
-        return {
-            shouldBlockSave: hasIllegalContent,
-            reasoning,
-            confidence,
-            flaggedCategories: openAIResult.categories,
-            imageAnalyzed: openAIResult.imageAnalyzed,
-        };
+    ): Promise<SaveModerationResult> {
+        const { saveModeration } = await this.moderateArticle(url, title, excerpt, content, imageUrl);
+        return saveModeration;
     }
 
     /**
@@ -576,42 +940,8 @@ export class ContentModerationService {
         content?: string,
         imageUrl?: string,
     ): Promise<ModerationAnalysis> {
-        console.log(`\n🔍 [MODERATION START] ${this.extractDomain(url)}`);
-
-        const domainCheck = await this.isDomainBlocked(url);
-
-        if (domainCheck.isBlocked) {
-            console.log(`❌ [MODERATION] Domain blocked: ${this.extractDomain(url)} - ${domainCheck.reason}`);
-            return {
-                isEligibleForRecommendation: false,
-                confidence: 1.0,
-                reasoning: `Domain blocked: ${domainCheck.reason}`,
-                blockedByDomain: true,
-                flaggedByOpenAI: false,
-                openAICategories: [],
-                domainReason: domainCheck.reason,
-                imageAnalyzed: false,
-            };
-        }
-
-        const openAIResult = await this.analyzeWithOpenAI(title, excerpt, content, imageUrl);
-
-        const isEligible = !openAIResult.flagged;
-        const confidence = openAIResult.flagged ? 0.95 : 0.9;
-
-        console.log(`🎯 [MODERATION END] ${isEligible ? '✅ ELIGIBLE' : '❌ NOT ELIGIBLE'} (${(confidence * 100).toFixed(0)}% confidence)\n`);
-
-        return {
-            isEligibleForRecommendation: isEligible,
-            confidence,
-            reasoning: openAIResult.reasoning,
-            blockedByDomain: false,
-            flaggedByOpenAI: openAIResult.flagged,
-            openAICategories: openAIResult.categories,
-            imageAnalyzed: openAIResult.imageAnalyzed,
-            imageFlagged: openAIResult.imageFlagged,
-            imageCategories: openAIResult.imageCategories,
-        };
+        const { recommendationModeration } = await this.moderateArticle(url, title, excerpt, content, imageUrl);
+        return recommendationModeration;
     }
 
     /**
