@@ -148,12 +148,14 @@ export class GenAiService {
      * @throws {Error} If no Google API key is configured in the environment variables.
      * @returns {GoogleGenAI} An initialized GoogleGenAI client.
      */
-    private getAiClient(): GoogleGenAI {
+    private getAiClient(apiVersion?: string): GoogleGenAI {
         const apiKey = process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY;
         if (!apiKey) {
             throw new Error('Google API key not configured');
         }
-        return new GoogleGenAI({ apiKey: apiKey });
+        return apiVersion
+            ? new GoogleGenAI({ apiKey, httpOptions: { apiVersion } })
+            : new GoogleGenAI({ apiKey });
     }
 
     /**
@@ -795,7 +797,7 @@ REMEMBER: Stay under ${estimatedWords} words total.`;
         format?: string;
         mimeType?: string;
     }> {
-        const ai = this.getAiClient();
+        const ai = this.getAiClient('v1beta');
 
         if (!isProUser) {
             throw new Error('Podcast generation is a Pro-only feature. Please upgrade to access multi-speaker audio.');
@@ -807,11 +809,11 @@ REMEMBER: Stay under ${estimatedWords} words total.`;
         const speaker1Name = speaker1Voice.charAt(0).toUpperCase() + speaker1Voice.slice(1);
         const speaker2Name = speaker2Voice.charAt(0).toUpperCase() + speaker2Voice.slice(1);
 
-        // Use correct TTS model from documentation
+        // Use current Gemini 3.8 TTS model via the Interactions API (v1beta)
         const model = GEMINI_MODELS.TTS_MULTI;
 
         console.log(`🎙️ Generating multi-speaker podcast audio with ${model} (Pro user)`);
-        console.log(`   🎤 Speaker1: ${speaker1Name}, Speaker2: ${speaker2Name}`);
+        console.log(`   🎤 Speaker 1: ${speaker1Name}, Speaker 2: ${speaker2Name}`);
 
         // Split script into chunks to prevent audio degradation
         // Target ~2-2.5 minutes per chunk to avoid quality issues with long generations
@@ -828,47 +830,69 @@ REMEMBER: Stay under ${estimatedWords} words total.`;
             const chunkResults = await Promise.all(
                 chunks.map(async (chunk, i) => {
                     console.log(`⏳ Generating audio for chunk ${i + 1}/${chunks.length}...`);
-                    const response = await this.withRetry(() =>
-                        ai.models.generateContent({
+                    const turns = this.audioProcessingService.parsePodcastScriptTurns(chunk);
+                    if (turns.length === 0) {
+                        throw new Error(`No spoken turns found in chunk ${i + 1}`);
+                    }
+
+                    const interaction = await this.withRetry(() =>
+                        ai.interactions.create({
                             model,
-                            contents: chunk,
-                            config: {
-                                responseModalities: ['AUDIO'],
-                                speechConfig: {
-                                    // Voice selection based on user's choice
-                                    multiSpeakerVoiceConfig: {
-                                        speakerVoiceConfigs: [
+                            input: [
+                                {
+                                    type: 'user_input',
+                                    content: turns.map((turn) => ({
+                                        type: 'text' as const,
+                                        text: turn.text,
+                                        annotations: [
                                             {
-                                                speaker: 'Speaker1',
-                                                voiceConfig: {
-                                                    prebuiltVoiceConfig: {
-                                                        voiceName: speaker1Name,
-                                                    },
-                                                },
-                                            },
-                                            {
-                                                speaker: 'Speaker2',
-                                                voiceConfig: {
-                                                    prebuiltVoiceConfig: {
-                                                        voiceName: speaker2Name,
-                                                    },
-                                                },
+                                                type: 'speech_metadata' as const,
+                                                speaker: turn.speaker,
                                             },
                                         ],
-                                    },
+                                    })),
+                                },
+                            ],
+                            response_modalities: ['audio'],
+                            response_format: {
+                                type: 'audio',
+                                mime_type: 'audio/l16',
+                            },
+                            generation_config: {
+                                speech_config: {
+                                    speakers: [
+                                        { speaker: 'Speaker 1', voice: speaker1Name },
+                                        { speaker: 'Speaker 2', voice: speaker2Name },
+                                    ],
                                 },
                             },
+                            store: false,
                         }),
                     );
 
-                    const audioData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-                    const mimeType = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.mimeType;
+                    let audioData = interaction.output_audio?.data;
+                    let mimeType = interaction.output_audio?.mime_type;
+
+                    if (!audioData) {
+                        for (const step of interaction.steps || []) {
+                            if (step.type === 'model_output') {
+                                for (const block of (step as any).content || []) {
+                                    if (block.type === 'audio' && block.data) {
+                                        audioData = block.data;
+                                        mimeType = block.mime_type;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (audioData) break;
+                        }
+                    }
 
                     if (!audioData) {
                         throw new Error(`No audio data received for chunk ${i + 1}`);
                     }
 
-                    return { i, pcm: Buffer.from(audioData, 'base64'), mimeType: mimeType || '', cost: this.calculateTTSCost(chunk.length, true) };
+                    return { i, pcm: Buffer.from(audioData, 'base64'), mimeType: mimeType || 'audio/l16', cost: this.calculateTTSCost(chunk.length, true) };
                 }),
             );
 
@@ -889,7 +913,8 @@ REMEMBER: Stay under ${estimatedWords} words total.`;
             console.log(`   🔍 First 16 bytes (hex): ${audioBuffer.slice(0, 16).toString('hex')}`);
 
             // Check if this is raw PCM audio that needs conversion
-            const isPCM = finalMimeType?.includes('pcm') || finalMimeType?.includes('L16');
+            const normalizedMimeType = finalMimeType.toLowerCase();
+            const isPCM = normalizedMimeType.includes('pcm') || normalizedMimeType.includes('l16');
 
             if (isPCM) {
                 console.log(`🔄 Detected raw PCM audio - conversion needed`);

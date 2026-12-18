@@ -5,7 +5,7 @@ export const GEMINI_MODELS = {
     FREE_TEXT: 'gemini-3.5-flash-lite',
     FALLBACK: 'gemini-3.5-flash-lite',
     EMBEDDING: 'gemini-embedding-2',
-    TTS_MULTI: 'gemini-2.5-flash-preview-tts',
+    TTS_MULTI: 'gemini-3.8-flash-lite-tts',
     PODCAST: 'gemini-4-hydrogen',
     IMAGE: 'gemini-3.1-flash-image',
 } as const;
