@@ -107,6 +107,33 @@ describe('GenAiService', () => {
 
         logSpy.mockRestore();
     });
+
+    it('calibrates podcast script word targets and truncation limits to duration', async () => {
+        const generateText = jest.fn().mockResolvedValue({
+            text: 'Speaker 1: Hello.\nSpeaker 2: Hi there.',
+            model: GEMINI_MODELS.PODCAST,
+            inputTokens: 200,
+            outputTokens: 20,
+        });
+        const service = new GenAiService(new AudioProcessingService(), {
+            generateText,
+        } as unknown as GenerationService);
+        const logSpy = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+
+        await service.generatePodcastScript('Test Article', 'Some body text.', { duration: 'medium' });
+
+        const mediumPrompt = generateText.mock.calls[0][0].prompt as string;
+        expect(mediumPrompt).toContain('1200-1450 spoken words');
+        expect(mediumPrompt).toContain('1550 words');
+
+        await service.generatePodcastScript('Test Article', 'Some body text.', { duration: 'short' });
+
+        const shortPrompt = generateText.mock.calls[1][0].prompt as string;
+        expect(shortPrompt).toContain('600-750 spoken words');
+        expect(shortPrompt).toContain('800 words');
+
+        logSpy.mockRestore();
+    });
 });
 
 describe('AudioProcessingService.parsePodcastScriptTurns', () => {
