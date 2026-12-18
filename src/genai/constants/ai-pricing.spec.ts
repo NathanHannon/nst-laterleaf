@@ -3,6 +3,7 @@ import { calculateTextGenerationCost, estimateTextGenerationCost } from './ai-pr
 describe('estimateTextGenerationCost', () => {
     it('estimates Gemini Flash cost from actual token counts', () => {
         expect(estimateTextGenerationCost('gemini-3-flash-preview', 1_000_000, 1_000_000)).toBe(3.5);
+        expect(estimateTextGenerationCost('gemini-helium', 1_000_000, 1_000_000)).toBe(9.0);
         expect(estimateTextGenerationCost('gemini-4-hydrogen', 1_000_000, 1_000_000)).toBe(9.0);
         expect(estimateTextGenerationCost('gemini-3.5-flash-lite', 1_000_000, 1_000_000)).toBe(2.8);
     });
