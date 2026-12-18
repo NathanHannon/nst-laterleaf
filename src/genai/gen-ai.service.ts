@@ -696,21 +696,32 @@ ${processedContent}`;
         const maxLength = 8000; // Increased for Gemini 3
         const content = articleContent.length > maxLength ? articleContent.substring(0, maxLength) + '...' : articleContent;
 
-        // TTS token limits - restored for chunking strategy
-        const ttsTokenLimits = {
-            short: 2500, // ~4-5 minutes
-            medium: 4500, // ~8-10 minutes
-            long: 7500, // ~15 minutes
+        // Calibrated to ~150 spoken words/min (maxTokens includes ~15% overhead for "Speaker N:" labels)
+        const durationConfig = {
+            short: {
+                description: '4-5 minutes of natural conversation',
+                minWords: 600,
+                maxWords: 750,
+                hardWordLimit: 800,
+                maxTokens: 1150,
+            },
+            medium: {
+                description: '8-10 minutes of natural conversation',
+                minWords: 1200,
+                maxWords: 1450,
+                hardWordLimit: 1550,
+                maxTokens: 2200,
+            },
+            long: {
+                description: '15 minutes of natural conversation',
+                minWords: 2100,
+                maxWords: 2350,
+                hardWordLimit: 2500,
+                maxTokens: 3500,
+            },
         };
 
-        const durationMap = {
-            short: '4-5 minutes of natural conversation',
-            medium: '8-10 minutes of natural conversation',
-            long: '15 minutes of natural conversation',
-        };
-
-        const maxTokens = ttsTokenLimits[duration];
-        const estimatedWords = maxTokens * 0.75;
+        const target = durationConfig[duration] || durationConfig.medium;
 
         const persona = PERSONA_PAIRS[personaId as keyof typeof PERSONA_PAIRS] || PERSONA_PAIRS['zephyr-charon'];
 
@@ -723,13 +734,13 @@ Script style: ${persona.scriptStyle}. ${persona.scriptStyle.includes('profession
                 : 'Enforce realism with disfluencies like "um", "uh", "like", and natural stutters or self-corrections. One speaker should be the "explainer" and the other the "curious reactor".'
             }
 Language: ${language ? `The entire conversation MUST be in ${language}. Translate any concepts naturally but keep the speakers' personalities.` : 'The conversation should be in English.'}
-Target duration & tone: ${durationMap[duration]} with a ${style} tone.
-CRITICAL word limit: Total script must be under ${estimatedWords} words (TTS has strict ${maxTokens} token limit).
+Target duration & tone: ${target.description} with a ${style} tone.
+CRITICAL LENGTH REQUIREMENT: Aim for ${target.minWords}-${target.maxWords} spoken words total (about 150 words per minute). NEVER exceed ${target.hardWordLimit} words. Pace the intro, discussion, and wrap-up so the episode lands cleanly inside this word budget.
 
 ARTICLE: "${articleTitle}"
 ${content}
 
-REMEMBER: Stay under ${estimatedWords} words total.`;
+REMEMBER: Target ${target.minWords}-${target.maxWords} spoken words and stay strictly under ${target.hardWordLimit} words total.`;
 
         const result = await this.withRetry(() =>
             this.generationService.generateText({
@@ -741,9 +752,9 @@ REMEMBER: Stay under ${estimatedWords} words total.`;
 
         let script = result.text;
 
-        // Validate script length against TTS token limit
+        // Validate script length against duration token limit
         const scriptTokens = this.estimateTokens(script);
-        const maxTtsTokens = ttsTokenLimits[duration];
+        const maxTtsTokens = target.maxTokens;
 
         console.log(`📝 Generated script: ${scriptTokens} tokens (limit: ${maxTtsTokens})`);
 
