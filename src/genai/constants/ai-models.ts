@@ -1,12 +1,12 @@
 /**
  */
 export const GEMINI_MODELS = {
-    PRO_TEXT: 'gemini-4-hydrogen',
+    PRO_TEXT: 'gemini-helium',
     FREE_TEXT: 'gemini-3.5-flash-lite',
     FALLBACK: 'gemini-3.5-flash-lite',
     EMBEDDING: 'gemini-embedding-2',
     TTS_MULTI: 'gemini-3.8-flash-lite-tts',
-    PODCAST: 'gemini-4-hydrogen',
+    PODCAST: 'gemini-helium',
     IMAGE: 'gemini-3.1-flash-image',
     DECISION: 'gemini-decision-2',
 } as const;
