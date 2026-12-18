@@ -1,11 +1,55 @@
 import { Injectable } from '@nestjs/common';
 
+export interface PodcastScriptTurn {
+    speaker: 'Speaker 1' | 'Speaker 2';
+    text: string;
+}
+
 /**
  * Stateless helper for splitting podcast scripts into TTS-safe chunks and
  * converting/detecting raw PCM audio via FFmpeg.
  */
 @Injectable()
 export class AudioProcessingService {
+    /**
+     * Parses a podcast script chunk ("Speaker 1: ...\nSpeaker 2: ...") into
+     * structured verbatim turns for Gemini 3.8 TTS `speech_metadata` annotations.
+     * Strips speaker labels so the TTS model does not read them aloud, and
+     * merges consecutive or continuation lines belonging to the same speaker.
+     */
+    public parsePodcastScriptTurns(script: string): PodcastScriptTurn[] {
+        const lines = script.split('\n');
+        const turns: PodcastScriptTurn[] = [];
+        const speakerLinePattern = /^\s*(?:\*{1,2})?Speaker\s*([12])(?:\*{1,2})?\s*:\s*(?:\*{1,2}\s*)?(.*)$/i;
+
+        for (const rawLine of lines) {
+            const trimmed = rawLine.trim();
+            if (!trimmed) continue;
+
+            const match = trimmed.match(speakerLinePattern);
+            if (match) {
+                const speaker: 'Speaker 1' | 'Speaker 2' = match[1] === '2' ? 'Speaker 2' : 'Speaker 1';
+                const text = match[2].trim();
+                if (!text) continue;
+
+                const lastTurn = turns[turns.length - 1];
+                if (lastTurn && lastTurn.speaker === speaker) {
+                    lastTurn.text = `${lastTurn.text} ${text}`;
+                } else {
+                    turns.push({ speaker, text });
+                }
+            } else {
+                const lastTurn = turns[turns.length - 1];
+                if (lastTurn) {
+                    lastTurn.text = `${lastTurn.text} ${trimmed}`;
+                } else {
+                    turns.push({ speaker: 'Speaker 1', text: trimmed });
+                }
+            }
+        }
+
+        return turns;
+    }
     /**
      * Splits a podcast script into chunks at intelligent speaker boundaries to prevent audio degradation.
      * When a chunk reaches token limit, looks back to find the last "Speaker 1:" line and breaks after it.
