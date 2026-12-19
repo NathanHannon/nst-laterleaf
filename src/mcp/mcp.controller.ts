@@ -8,7 +8,6 @@ import {
     Post,
     Req,
     Res,
-    UnauthorizedException,
     UseGuards,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
@@ -18,7 +17,9 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthUserProfile } from '../auth/interfaces/auth-user-profile.interface';
 import { UsersService } from '../users/users.service';
 import { RateLimitService } from '../common/rate-limit/rate-limit.service';
+import type { User } from '../users/entities/user.entity';
 import { McpService } from './mcp.service';
+import { McpOAuthService } from './mcp-oauth.service';
 import {
     generateMcpToken,
     parseMcpToken,
@@ -29,18 +30,81 @@ import {
 export class McpController {
     constructor(
         private readonly mcpService: McpService,
+        private readonly mcpOAuthService: McpOAuthService,
         private readonly usersService: UsersService,
         private readonly rateLimitService: RateLimitService,
     ) {}
 
-    private buildEndpointUrl(req: Request): string {
+    private buildPublicOrigin(req: Request): string {
         const publicApiBase = process.env.PUBLIC_API_URL?.replace(/\/+$/, '');
         if (publicApiBase) {
-            return `${publicApiBase}/api/v1/mcp`;
+            return publicApiBase;
         }
         const proto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim() || req.protocol || 'http';
         const host = (req.headers['x-forwarded-host'] as string)?.split(',')[0]?.trim() || req.get('host') || 'localhost:3000';
-        return `${proto}://${host}/api/v1/mcp`;
+        return `${proto}://${host}`;
+    }
+
+    private buildEndpointUrl(req: Request): string {
+        return `${this.buildPublicOrigin(req)}/api/v1/mcp`;
+    }
+
+    private sendUnauthorizedWithChallenge(
+        req: Request,
+        res: Response,
+        message: string,
+        hadToken: boolean,
+    ): void {
+        if (this.mcpOAuthService.isOAuthConfigured()) {
+            const wwwAuth = this.mcpOAuthService.buildWwwAuthenticateHeader(
+                this.buildPublicOrigin(req),
+                hadToken
+                    ? { code: 'invalid_token', description: message }
+                    : undefined,
+            );
+            res.setHeader('WWW-Authenticate', wwwAuth);
+        }
+        res.status(HttpStatus.UNAUTHORIZED).json({
+            statusCode: HttpStatus.UNAUTHORIZED,
+            message,
+            error: 'Unauthorized',
+        });
+    }
+
+    private async authenticateMcpRequest(
+        authHeader: string | undefined,
+    ): Promise<{ user: User } | { error: string; hadToken: boolean }> {
+        const rawToken = authHeader?.startsWith('Bearer ')
+            ? authHeader.slice('Bearer '.length).trim()
+            : '';
+
+        if (!rawToken) {
+            return {
+                error: 'Missing Bearer token. Authenticate via OAuth 2.1 or a LaterLeaf MCP token.',
+                hadToken: false,
+            };
+        }
+
+        // Path 1: Legacy static personal MCP token (`ll_mcp_<userId>.<secret>`).
+        const parsedStatic = parseMcpToken(rawToken);
+        if (parsedStatic) {
+            const user = await this.usersService.findByIdWithMcpTokenHash(parsedStatic.userId);
+            if (!user || !verifyMcpTokenHash(rawToken, user.mcpTokenHash)) {
+                return { error: 'Invalid or revoked MCP Bearer token.', hadToken: true };
+            }
+            return { user };
+        }
+
+        // Path 2: Standard OAuth 2.1 Bearer token issued by WorkOS AuthKit.
+        if (this.mcpOAuthService.isOAuthConfigured()) {
+            const verified = await this.mcpOAuthService.verifyAccessToken(rawToken);
+            if (verified) {
+                const user = await this.usersService.findOrProvisionByAuthId(verified.authId);
+                return { user };
+            }
+        }
+
+        return { error: 'Invalid or expired Bearer token.', hadToken: true };
     }
 
     @Get('skill.md')
@@ -60,7 +124,7 @@ export class McpController {
             '',
             `- **Transport:** Streamable HTTP (remote MCP)`,
             `- **Endpoint:** \`${endpointUrl}\``,
-            '- **Auth:** `Authorization: Bearer ll_mcp_<userId>.<secret>` (generated in LaterLeaf → Settings → Connect to AI)',
+            '- **Auth:** Standard OAuth 2.1 (RFC 9728 / RFC 8414 automatic discovery via WorkOS AuthKit) or `Authorization: Bearer ll_mcp_<userId>.<secret>` (generated in LaterLeaf → Settings → Connect to AI)',
             '',
             '## Available Tools',
             '',
@@ -128,8 +192,35 @@ export class McpController {
     }
 
     /**
+     * Streamable HTTP GET probe handler.
+     * Returns 401 with RFC 9728 WWW-Authenticate challenge when unauthenticated
+     * (used by MCP clients like Gemini during OAuth discovery), and 405 when
+     * authenticated since this server uses stateless Streamable HTTP POST.
+     */
+    @Get()
+    async handleMcpGet(
+        @Headers('authorization') authHeader: string | undefined,
+        @Req() req: Request,
+        @Res() res: Response,
+    ): Promise<void> {
+        const authResult = await this.authenticateMcpRequest(authHeader);
+        if ('error' in authResult) {
+            this.sendUnauthorizedWithChallenge(req, res, authResult.error, authResult.hadToken);
+            return;
+        }
+
+        res.setHeader('Allow', 'POST');
+        res.status(HttpStatus.METHOD_NOT_ALLOWED).json({
+            statusCode: HttpStatus.METHOD_NOT_ALLOWED,
+            message: 'Use POST for stateless Streamable HTTP MCP requests.',
+            error: 'Method Not Allowed',
+        });
+    }
+
+    /**
      * Stateless Streamable HTTP MCP endpoint.
-     * Clients authenticate with `Authorization: Bearer ll_mcp_<userId>.<secret>`.
+     * Supports standard OAuth 2.1 Bearer tokens (WorkOS AuthKit) and personal
+     * `Authorization: Bearer ll_mcp_<userId>.<secret>` tokens.
      */
     @Post()
     async handleMcpPost(
@@ -137,18 +228,12 @@ export class McpController {
         @Req() req: Request,
         @Res() res: Response,
     ): Promise<void> {
-        const rawToken = authHeader?.startsWith('Bearer ')
-            ? authHeader.slice('Bearer '.length).trim()
-            : '';
-        const parsed = parseMcpToken(rawToken);
-        if (!parsed) {
-            throw new UnauthorizedException('Invalid or missing MCP Bearer token.');
+        const authResult = await this.authenticateMcpRequest(authHeader);
+        if ('error' in authResult) {
+            this.sendUnauthorizedWithChallenge(req, res, authResult.error, authResult.hadToken);
+            return;
         }
-
-        const user = await this.usersService.findByIdWithMcpTokenHash(parsed.userId);
-        if (!user || !verifyMcpTokenHash(rawToken, user.mcpTokenHash)) {
-            throw new UnauthorizedException('Invalid or revoked MCP Bearer token.');
-        }
+        const { user } = authResult;
 
         await this.rateLimitService.enforce(user.id, 'mcp', [
             { limit: 60, windowSeconds: 60, label: '60 per minute' },

@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { McpController } from './mcp.controller';
+import { McpOAuthMetadataController } from './mcp-oauth-metadata.controller';
+import { McpOAuthService } from './mcp-oauth.service';
 import { McpService } from './mcp.service';
 import { UsersModule } from '../users/users.module';
 import { ArticlesModule } from '../articles/articles.module';
@@ -19,7 +21,7 @@ import { RateLimitModule } from '../common/rate-limit/rate-limit.module';
         JobQueueModule,
         RateLimitModule,
     ],
-    controllers: [McpController],
-    providers: [McpService],
+    controllers: [McpController, McpOAuthMetadataController],
+    providers: [McpService, McpOAuthService],
 })
 export class McpModule {}
