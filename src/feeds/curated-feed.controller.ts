@@ -1,4 +1,5 @@
 import {
+    BadRequestException,
     Body,
     Controller,
     Delete,
@@ -16,6 +17,7 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { ClerkUserProfile } from '../auth/interfaces/clerk-user-profile.interface';
 import { CuratedFeedsService } from './curated-feeds.service';
 import { CuratedFeed } from './entities/curated-feed.entity';
+import { assertSafeUrl } from '../common/safe-url';
 
 /**
  * Admin-only CRUD for managing the RSS feed sources used to populate the
@@ -54,7 +56,15 @@ export class CuratedFeedController {
         @Body() body: Omit<CuratedFeed, 'id'>,
     ): Promise<CuratedFeed> {
         this.requireAdmin(currentUser);
-        return this.curatedFeedsService.create(body);
+        if (!body?.url?.trim()) {
+            throw new BadRequestException('Feed URL is required.');
+        }
+        try {
+            await assertSafeUrl(body.url.trim());
+        } catch (err) {
+            throw new BadRequestException(err instanceof Error ? err.message : 'Blocked feed URL.');
+        }
+        return this.curatedFeedsService.create({ ...body, url: body.url.trim() });
     }
 
     @Get()
@@ -85,6 +95,17 @@ export class CuratedFeedController {
         @Body() body: Partial<CuratedFeed>,
     ): Promise<void> {
         this.requireAdmin(currentUser);
+        if (body?.url !== undefined) {
+            if (!body.url.trim()) {
+                throw new BadRequestException('Feed URL cannot be empty.');
+            }
+            try {
+                await assertSafeUrl(body.url.trim());
+            } catch (err) {
+                throw new BadRequestException(err instanceof Error ? err.message : 'Blocked feed URL.');
+            }
+            body = { ...body, url: body.url.trim() };
+        }
         await this.curatedFeedsService.updateById(id, body);
     }
 

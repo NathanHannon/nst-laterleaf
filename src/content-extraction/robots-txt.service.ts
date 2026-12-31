@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import parseRobots from 'robots-parser';
 import { LATERLEAF_BOT_USER_AGENT } from './utils/scraping-constants';
-import { assertSafeUrl } from '../common/safe-url';
+import { safeFetch } from '../common/safe-url';
 
 interface Robots {
     isAllowed(url: string, ua?: string): boolean | undefined;
@@ -26,13 +26,11 @@ export class RobotsTxtService {
             if (!robots) {
                 console.log(`🤖 [ROBOTS] Fetching robots.txt from: ${robotsUrl}`);
                 try {
-                    await assertSafeUrl(robotsUrl);
-                    const controller = new AbortController();
-                    const timeoutId = setTimeout(() => controller.abort(), 5000);
-                    const response = await fetch(robotsUrl, {
+                    const response = await safeFetch(robotsUrl, {
                         headers: { 'User-Agent': LATERLEAF_BOT_USER_AGENT },
-                        signal: controller.signal,
-                    }).finally(() => clearTimeout(timeoutId));
+                        timeoutMs: 5000,
+                        maxBytes: 512 * 1024,
+                    });
 
                     if (response.ok) {
                         const robotsTxtContent = await response.text();

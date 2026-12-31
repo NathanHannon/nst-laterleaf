@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import axios from 'axios';
 import * as cheerio from 'cheerio';
+import { safeFetch } from '../common/safe-url';
 
 export interface ScrapedMetadata {
     siteName?: string;
@@ -80,18 +80,20 @@ export class MetadataScrapingService {
             if (htmlContent) {
                 html = htmlContent;
             } else {
-                const response = await axios.get(url, {
-                    timeout: 10000,
+                const response = await safeFetch(url, {
+                    timeoutMs: 10000,
                     headers: {
                         'User-Agent':
                             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
                         Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
                         'Accept-Language': 'en-US,en;q=0.5',
-                        'Accept-Encoding': 'gzip, deflate',
-                        Connection: 'keep-alive',
+                        'Accept-Encoding': 'gzip, deflate, br',
                     },
                 });
-                html = response.data;
+                if (!response.ok) {
+                    throw new Error(`HTTP Error ${response.status}: ${response.statusText}`);
+                }
+                html = await response.text();
             }
 
             const $ = cheerio.load(html);
@@ -181,6 +183,10 @@ export class MetadataScrapingService {
             console.log(`Successfully scraped metadata for ${url}:`, metadata);
             return metadata;
         } catch (error) {
+            if (error instanceof Error && error.message.includes('CRITICAL_BLOCK')) {
+                throw error;
+            }
+
             console.error(`Failed to scrape metadata for ${url}:`, error);
 
             try {
