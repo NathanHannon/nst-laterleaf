@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import Parser from 'rss-parser';
+import { safeFetch } from '../common/safe-url';
 import { ContentExtractionService } from '../content-extraction/content-extraction.service';
 import { CuratedFeedsService } from './curated-feeds.service';
 import { isNonArticleFeedItem } from './feed-item-filter';
@@ -53,7 +54,22 @@ export class CuratedFeedFetchingService {
 
         for (const feedConfig of feeds) {
             try {
-                const feed = await this.parser.parseURL(feedConfig.url);
+                const response = await safeFetch(feedConfig.url, {
+                    headers: {
+                        'User-Agent': 'LaterLeaf/1.0 (+https://laterleaf.com)',
+                        Accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
+                    },
+                    timeoutMs: 15000,
+                });
+                if (!response.ok) {
+                    throw new Error(`HTTP Error ${response.status}: ${response.statusText}`);
+                }
+                let xmlText = await response.text();
+                const firstAngleBracket = xmlText.indexOf('<');
+                if (firstAngleBracket > 0) {
+                    xmlText = xmlText.slice(firstAngleBracket);
+                }
+                const feed = await this.parser.parseString(xmlText);
                 this.logger.log(`Fetched ${feed.items.length} items from ${feedConfig.name}`);
 
                 let skippedNonArticles = 0;

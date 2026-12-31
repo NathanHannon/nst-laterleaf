@@ -5,7 +5,7 @@ import { JSDOM } from 'jsdom';
 import { SCRAPING_UTILS } from './utils/scraping-utils';
 import { MetadataScrapingService } from './metadata-scraping.service';
 import { RobotsTxtService } from './robots-txt.service';
-import { assertSafeUrl } from '../common/safe-url';
+import { safeFetch } from '../common/safe-url';
 
 interface ExtractedArticle {
     title: string;
@@ -164,23 +164,19 @@ export class ContentExtractionService {
     }
 
     private async tryStaticExtraction(url: string, userAgent: string): Promise<ExtractedArticle & { rawHtml: string }> {
-        await assertSafeUrl(url);
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 10000);
-
-        const response = await fetch(url, {
+        const response = await safeFetch(url, {
             headers: {
                 'User-Agent': userAgent,
             },
-            signal: controller.signal,
-        }).finally(() => clearTimeout(timeoutId));
+            timeoutMs: 10000,
+        });
 
         if (!response.ok) {
             throw new Error(`HTTP Error ${response.status}: ${response.statusText}`);
         }
 
         const html = await response.text();
-        const article = this.parseHtml(html, url);
+        const article = this.parseHtml(html, response.url || url);
 
         return { ...article, rawHtml: html };
     }
@@ -210,28 +206,25 @@ export class ContentExtractionService {
         url: string,
         userAgent: string,
     ): Promise<ExtractedArticle & { rawHtml: string; canonicalUrl?: string }> {
-        await assertSafeUrl(url);
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 10000);
-
-        const response = await fetch(url, {
+        const response = await safeFetch(url, {
             headers: {
                 'User-Agent': userAgent,
             },
-            signal: controller.signal,
-        }).finally(() => clearTimeout(timeoutId));
+            timeoutMs: 10000,
+        });
 
         if (!response.ok) {
             throw new Error(`HTTP Error ${response.status}: ${response.statusText}`);
         }
 
+        const finalUrl = response.url || url;
         const html = await response.text();
 
-        const canonicalUrl = this.detectCanonicalUrl(html, url);
+        const canonicalUrl = this.detectCanonicalUrl(html, finalUrl);
 
         if (canonicalUrl) {
-            console.log(`🔗 [CANONICAL] Extracting from canonical URL instead of: ${url}`);
-            if (canonicalUrl !== url) {
+            console.log(`🔗 [CANONICAL] Extracting from canonical URL instead of: ${finalUrl}`);
+            if (canonicalUrl !== finalUrl && canonicalUrl !== url) {
                 try {
                     const canonicalResult = await this.tryStaticExtraction(canonicalUrl, userAgent);
                     return {
@@ -244,7 +237,7 @@ export class ContentExtractionService {
             }
         }
 
-        const article = this.parseHtml(html, url);
+        const article = this.parseHtml(html, finalUrl);
         return { ...article, rawHtml: html, canonicalUrl: canonicalUrl || undefined };
     }
 

@@ -1,4 +1,5 @@
 import {
+    BadRequestException,
     Body,
     ConflictException,
     Controller,
@@ -20,6 +21,7 @@ import { FeedArticlesService } from './feed-articles.service';
 import { UserFeedsService } from './user-feeds.service';
 import { FeedFetchingService } from './feed-fetching.service';
 import { UserFeed } from './entities/user-feed.entity';
+import { assertSafeUrl } from '../common/safe-url';
 
 /**
  * user's personal RSS feed subscriptions (`GET/POST /users/me/feeds`,
@@ -68,16 +70,27 @@ export class UserFeedController {
             throw new UnauthorizedException('User not found');
         }
 
+        const rawUrl = feedRequest?.url?.trim();
+        if (!rawUrl) {
+            throw new BadRequestException('Feed URL is required.');
+        }
+
+        try {
+            await assertSafeUrl(rawUrl);
+        } catch (err) {
+            throw new BadRequestException(err instanceof Error ? err.message : 'Blocked feed URL.');
+        }
+
         // 1. Check if the exact feed URL already exists in the Feed table
-        let feed = await this.feedsService.findByUrl(feedRequest.url);
+        let feed = await this.feedsService.findByUrl(rawUrl);
 
         if (!feed) {
             // Create new feed definition. Ideally we'd fetch and parse it here
             // to get title/description; for now, save a placeholder title
             // until the background job (or the immediate fetch below) updates it.
             feed = await this.feedsService.create({
-                url: feedRequest.url,
-                title: feedRequest.url,
+                url: rawUrl,
+                title: rawUrl,
             });
         }
 
